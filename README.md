@@ -71,7 +71,7 @@ TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test pytest -
 
 ## 電表資料上傳 API
 
-1. `POST /api/v1/meters`（org_admin/admin）建立電表，回應中的 `api_key`（`ems_…`）**只顯示一次**，資料庫只存 sha256。遺失請 `POST /api/v1/meters/{id}/rotate-key`。
+1. `POST /api/v1/meters`（org_admin/admin）建立電表，回應中的 `api_key`（`ems_…`）**只顯示一次**，資料庫只存 sha256。遺失請 `POST /api/v1/meters/{id}/rotate-key`。電表一旦有任何讀數，`PATCH` 就不可變更 `is_demo`（模擬/真實標記），否則回 409：讀數本身不帶模擬標記，改標記會把合成資料算進組織範疇二，或讓真實資料悄悄退出；請另建新電表。（同值或尚無讀數時可修改。）
 2. 裝置端：
 
 ```http

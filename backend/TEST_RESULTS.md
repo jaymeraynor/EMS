@@ -1,15 +1,15 @@
 # 測試結果
 
-日期：2026-12-02　Python 3.12.16（code review R5 全部處理後）
+日期：2026-12-02　Python 3.12.16（code review R6 處理後）
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-282 passed, 2 skipped
+288 passed, 2 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-283 passed, 1 skipped
+289 passed, 1 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -32,3 +32,5 @@ R5 P2（明確時區／拒收 epoch）新增測試：`backend/tests/test_review_
 R5 P3（管理員密碼不上命令列）新增測試：`backend/tests/test_review_r5.py`（8 個案例；修正前 7 個失敗，互斥測試因 argparse 縮寫比對在修正前亦以退出碼 2 通過）：`--password-stdin` 建立管理員／只去掉一個結尾換行／短密碼拒絕、`--password` 棄用警告、兩旗標互斥、提示輸入兩次與不一致失敗、README 無 `--password 值` 範例且所列範例密碼 ≥ 10 字元。既有測試未修改。
 
 R5 合計新增 49 個案例（P2 批次 14、P2 時區 27、P3 8）。
+
+R6 P2（`is_demo` 鎖定）新增測試：`backend/tests/test_review_r6.py`（6 個案例；修正前 3 個失敗：兩個方向有讀數時 PATCH 應回 409 且同請求其他欄位不套用、組織範疇二不變；其餘為無讀數可翻轉／同值允許的正確性回歸）。既有測試未修改。

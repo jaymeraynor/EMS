@@ -1,8 +1,8 @@
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from app import models, schemas, security
 from app.deps import DB, CurrentUser, MeterOfUser, WritableMeter, WriterUser, get_site_for
@@ -40,6 +40,11 @@ def get_meter(meter: MeterOfUser):
 
 @router.patch("/meters/{meter_id}", response_model=schemas.MeterOut)
 def update_meter(body: schemas.MeterUpdate, meter: WritableMeter, db: DB):
+    # Simulated/real provenance lives on the meter only (readings carry no flag), so it must not
+    # change once any reading exists, in either direction. Checked before anything is applied.
+    if (body.is_demo is not None and body.is_demo != meter.is_demo
+            and db.scalar(select(exists().where(models.Reading.meter_id == meter.id)))):
+        raise HTTPException(409, "電表已有讀數，不可變更模擬/真實標記；請另建新電表")
     for field in body.model_fields_set:
         value = getattr(body, field)
         if value is None and field != "industry_adjustment_coef" and field != "taipower_account_no":
