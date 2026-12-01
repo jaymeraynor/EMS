@@ -18,10 +18,18 @@ docs/       PHASE1-STATUS.md（完成度與 TODO 清單）
 ```bash
 cp .env.example .env          # 填入 POSTGRES_PASSWORD、JWT_SECRET（>= 32 字元）
 docker compose up -d --build  # api 啟動時會自動 alembic upgrade head
-docker compose exec api python -m app.cli create-admin --email you@example.com --password '至少10字元的密碼'
+docker compose exec api python -m app.cli create-admin --email you@example.com   # 會以 getpass 提示輸入兩次密碼（不進 shell 歷史）
 # 選用：建立「模擬資料」示範電表
 docker compose exec api python -m app.cli seed-demo
 ```
+
+管理員密碼至少 10 個字元。非互動（自動化）時可用 `--password-stdin` 從 stdin 讀取，密碼不會出現在命令列或程序列表：
+
+```bash
+printf '%s' "$EMS_ADMIN_PASSWORD" | docker compose exec -T api python -m app.cli create-admin --email you@example.com --password-stdin
+```
+
+舊的 `--password` 參數仍可用但已**棄用**（會被 shell 歷史與 `ps` 看到），使用時會在 stderr 警告；請勿使用。
 
 開啟 http://127.0.0.1:8080 （只綁定 127.0.0.1；對外請在前面加 TLS 反向代理）。DB 與 API 不對外開放埠。
 

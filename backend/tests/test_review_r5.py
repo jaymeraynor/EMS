@@ -336,3 +336,86 @@ def test_readme_json_ingest_example_parses_with_ingest_body():
     body = schemas.IngestBody.model_validate(json.loads(payload))
     assert body.readings[0].ts == datetime(2026, 7, 1, 0, 0, tzinfo=UTC)
     assert "Unix" in sec and "epoch" in sec          # README states epoch numbers are rejected
+
+
+# ---------------------------------------------------------------------------------------------
+# R5 P3: admin bootstrap must keep the password off the command line
+# ---------------------------------------------------------------------------------------------
+import io
+import sys
+
+from sqlalchemy.orm import Session as _Session
+
+LONG_PW = "a-very-long-password"
+
+
+@pytest.fixture()
+def cli_main(engine, db_session, monkeypatch):
+    from app import cli
+    monkeypatch.setattr(cli, "get_engine", lambda: engine)
+    return cli.main
+
+
+def _login_ok(client, email, pw):
+    return client.post("/api/v1/auth/login", data={"username": email, "password": pw}).status_code == 200
+
+
+def test_cli_password_stdin_creates_admin(cli_main, client, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(LONG_PW + "\n"))
+    assert cli_main(["create-admin", "--email", "s@x.test", "--password-stdin"]) == 0
+    assert _login_ok(client, "s@x.test", LONG_PW)          # exactly one trailing newline stripped
+
+
+def test_cli_password_stdin_keeps_other_whitespace(cli_main, client, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(LONG_PW + " \n\n"))
+    assert cli_main(["create-admin", "--email", "w@x.test", "--password-stdin"]) == 0
+    assert _login_ok(client, "w@x.test", LONG_PW + " \n")
+
+
+def test_cli_password_stdin_short_password_rejected(cli_main, db_session, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("short\n"))
+    assert cli_main(["create-admin", "--email", "t@x.test", "--password-stdin"]) != 0
+    assert "error" in capsys.readouterr().err
+    assert db_session.query(models.User).filter_by(email="t@x.test").count() == 0
+
+
+def test_cli_password_flag_is_deprecated_and_warns(cli_main, client, capsys):
+    assert cli_main(["create-admin", "--email", "d@x.test", "--password", LONG_PW]) == 0
+    err = capsys.readouterr().err
+    assert "deprecated" in err.lower() and "--password-stdin" in err
+    assert LONG_PW not in err
+    assert _login_ok(client, "d@x.test", LONG_PW)
+
+
+def test_cli_password_and_password_stdin_are_mutually_exclusive(cli_main):
+    with pytest.raises(SystemExit) as ei:
+        cli_main(["create-admin", "--email", "m@x.test", "--password", LONG_PW, "--password-stdin"])
+    assert ei.value.code == 2
+
+
+def test_cli_prompt_asks_twice_and_creates(cli_main, client, monkeypatch):
+    import getpass
+    answers = iter([LONG_PW, LONG_PW])
+    calls = []
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": calls.append(prompt) or next(answers))
+    assert cli_main(["create-admin", "--email", "p@x.test"]) == 0
+    assert len(calls) == 2
+    assert _login_ok(client, "p@x.test", LONG_PW)
+
+
+def test_cli_prompt_mismatch_fails(cli_main, db_session, monkeypatch, capsys):
+    import getpass
+    answers = iter([LONG_PW, LONG_PW + "x"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(answers))
+    assert cli_main(["create-admin", "--email", "q@x.test"]) != 0
+    assert "error" in capsys.readouterr().err
+    assert db_session.query(models.User).filter_by(email="q@x.test").count() == 0
+
+
+def test_readme_admin_setup_has_no_password_on_command_line():
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    assert "create-admin" in readme and "--password-stdin" in readme
+    assert not re.search(r"--password[ =]\S", readme)          # no `--password VALUE` example
+    for m in re.finditer(r"""(?:--password[ =]|ADMIN_PASSWORD=)(['"])(.+?)\1""", readme):
+        assert len(m.group(2)) >= 10, m.group(0)                     # any quoted example is long enough
+    assert re.search(r"(至少|>=|≥)\s*10", readme)                    # minimum length is stated

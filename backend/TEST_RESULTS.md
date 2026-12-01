@@ -4,12 +4,12 @@
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-274 passed, 2 skipped
+282 passed, 2 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-275 passed, 1 skipped
+283 passed, 1 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -28,3 +28,7 @@ R5 P2（批次查詢暫存器＋CSV 列數上限）新增測試：`backend/tests
 50,000 列（含兩個暫存器）匯入已有歷史資料的電表（`test_import_50000_rows_with_history_is_fast`，含 CSV 解析、驗證與寫入，經 API）實測：SQLite 2.92 秒；PostgreSQL 17 6.71 秒（nginx 逾時為 60 秒）。
 
 R5 P2（明確時區／拒收 epoch）新增測試：`backend/tests/test_review_r5.py`（27 個案例，含參數化；修正前 16 個失敗）：ReadingIn 拒收 JSON 整數／浮點／布林／數字字串／無時區字串／空字串，接受 `Z`、`+08:00`；JSON API 與 CSV（含列號）皆驗證且不寫入；README 的 JSON 範例以 `IngestBody` 解析。既有測試未修改。
+
+R5 P3（管理員密碼不上命令列）新增測試：`backend/tests/test_review_r5.py`（8 個案例；修正前 7 個失敗，互斥測試因 argparse 縮寫比對在修正前亦以退出碼 2 通過）：`--password-stdin` 建立管理員／只去掉一個結尾換行／短密碼拒絕、`--password` 棄用警告、兩旗標互斥、提示輸入兩次與不一致失敗、README 無 `--password 值` 範例且所列範例密碼 ≥ 10 字元。既有測試未修改。
+
+R5 合計新增 49 個案例（P2 批次 14、P2 時區 27、P3 8）。

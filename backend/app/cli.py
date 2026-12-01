@@ -1,4 +1,4 @@
-"""Admin CLI:  python -m app.cli create-admin --email ... --password ...  |  seed-demo"""
+"""Admin CLI:  python -m app.cli create-admin --email ... [--password-stdin]  |  seed-demo"""
 from __future__ import annotations
 
 import argparse
@@ -74,13 +74,31 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     ca = sub.add_parser("create-admin", help="create the first (or another) system admin")
     ca.add_argument("--email", required=True)
-    ca.add_argument("--password", help="omit to be prompted (keeps it out of shell history)")
+    grp = ca.add_mutually_exclusive_group()
+    grp.add_argument("--password", help="DEPRECATED: visible in shell history and process listings; "
+                                        "omit it to be prompted, or use --password-stdin")
+    grp.add_argument("--password-stdin", action="store_true",
+                     help="read the password from stdin (one trailing newline removed)")
     sd = sub.add_parser("seed-demo", help="create a SIMULATED demo org/site/meter with fake readings")
     sd.add_argument("--days", type=int, default=14)
     args = ap.parse_args(argv)
     with Session(get_engine()) as db:
         if args.cmd == "create-admin":
-            pw = args.password or getpass.getpass("Password: ")
+            if args.password_stdin:
+                pw = sys.stdin.read()
+                if pw.endswith("\n"):
+                    pw = pw[:-1]
+                    if pw.endswith("\r"):
+                        pw = pw[:-1]
+            elif args.password is not None:
+                print("warning: --password is deprecated (the secret is exposed in shell history and process "
+                      "listings); omit it to be prompted, or use --password-stdin", file=sys.stderr)
+                pw = args.password
+            else:
+                pw = getpass.getpass("Password: ")
+                if getpass.getpass("Password (again): ") != pw:
+                    print("error: 兩次輸入的密碼不一致", file=sys.stderr)
+                    return 1
             try:
                 create_admin(db, args.email, pw)
             except ValueError as exc:
