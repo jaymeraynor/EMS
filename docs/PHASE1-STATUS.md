@@ -27,7 +27,7 @@
 | 功率因數適用條件 | `services/billing.py` | kVARh 有效區間（兩端皆有讀數且未超過間隔上限）必須涵蓋全部 kWh 已涵蓋的區間，否則不調整（避免把「沒量到」當成 0 kVARh 而給最高 1.5% 折扣），並於 warnings 說明。 |
 | 計費期間 | `services/billing.py` | 以 Asia/Taipei 日曆月；台電實際依抄表日（assumptions 標 TODO）。 |
 | 超約附加費單價 | `services/billing.py` `over_contract` | 規定未明載，暫用：尖峰→經常契約單價；半尖峰→半尖峰契約單價；週六半尖峰/離峰→週六半尖峰/離峰契約單價。帳單 assumptions 標示。 |
-| 夏月累計契約容量 | 同上 | 依 regs §2.5（R5 P1 修正）：兩段式夏月只有平日尖峰門檻不含非夏月契約；週六半尖峰／離峰門檻夏月與非夏月皆含非夏月契約。注意：帳單 assumptions 文字仍寫「夏月不計入非夏月契約」，與計算不一致（Codex R6 P3，未修）。 |
+| 夏月累計契約容量 | 同上 | 依 regs §2.5（R5 P1 修正）：兩段式夏月只有平日尖峰門檻不含非夏月契約；週六半尖峰／離峰門檻夏月與非夏月皆含非夏月契約。帳單 assumptions 文字已於 R6 P3 對齊（兩段式才附說明；三段式無非夏月契約故省略）。 |
 | 超約不重複的扣除基準 | 同上 | 扣除「較高優先時段的原始超約量」（raw excess）而非已扣除後的淨值；規定文字較含糊。 |
 | 功率因數整數點數 | `power_factor_adjustment` | 取 PF×100 無條件捨去為整數點；規定未載取整方式。帳單 assumptions 標示。 |
 | 排碳係數 | `data/emission_factors.yaml` | 只有 2025（114 年度）；2024（113 年度 0.474）僅見搜尋摘要未核實，故不收錄 → 查 2024 回 422。2026 以上以 2025 係數暫代並標 provisional。綠電以 0 計（regs 未核實）未實作。 |
@@ -118,4 +118,5 @@
   - 已處理：頂層 `kwh`／`max_simultaneous_demand_kw`／`max_demand_block_start`／`incomplete_blocks` 只含真實電表；模擬電表另以 `simulated_` 前綴回報。兩組以同一個 `_aggregate` 各自獨立計算（逐區塊加總再取最大、完整性規則相同），模擬電表缺口不會壓低真實尖峰。某組沒有電表時為 0／0.0／null／0。前端沒有使用 `/summary`，無需調整。
 - ✅ [P2] 兩個電價檔若 `version` 字串相同（生效期間不重疊）可通過驗證，月中換版時後者會覆蓋前者費率；載入時應拒絕重複版本代號。（`backend/app/services/tariff.py`）
   - 已處理：電價是 YAML 版本檔（非資料庫表、也沒有建立電價的 API），故不適用 DB 唯一限制式／Alembic migration；「唯一性」在 `TariffBook` 建構時強制：`version` 去除空白後重複 → `TariffError(電價版本識別重複: …)`（帳單 API 對應 422），空白版本由 pydantic 拒收。深度防禦：`compute_bill` 的費率表與分段改以版本在電價簿中的位置為鍵（輸出的 `tariff_version` 字串不變），即使重複也不會覆寫。快速失敗：非 test 環境的 `validate_for_startup` 會載入預設電價簿（本機檔案、無網路、確定性，風險低），並有測試確認隨附電價檔版本唯一。
-- [P3] 帳單 assumptions 文字仍說「夏月門檻不計非夏月契約」，與 R5 P1 修正後的計算（只排除夏月平日尖峰）不一致。（`backend/app/services/billing.py`）
+- ✅ [P3] 帳單 assumptions 文字仍說「夏月門檻不計非夏月契約」，與 R5 P1 修正後的計算（只排除夏月平日尖峰）不一致。（`backend/app/services/billing.py`）
+  - 已處理：說明改為「兩段式：非夏月契約僅於夏月平日尖峰之超約門檻不計入；週六半尖峰與離峰之累計契約容量（夏月與非夏月）均含非夏月契約」，只在兩段式帳單出現；三段式不使用非夏月契約，故省略該句。單價假設句保留。

@@ -234,3 +234,35 @@ def test_startup_fails_fast_on_broken_tariff_book(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://ems:secret@db/ems")
     with pytest.raises(TariffError, match="電價版本識別重複"):
         create_app()
+
+
+# ---------------------------------------------------------------------------------------------
+# R6 P3: over-contract assumption wording matches the computed thresholds
+# ---------------------------------------------------------------------------------------------
+def _over_items(bill, period, season="summer"):
+    return [i for i in bill["over_contract"]["items"] if i["period"] == period and i["season"] == season]
+
+
+def test_two_stage_note_matches_thresholds():
+    # reg 50 + non-summer 20 + sat 10 + off 10 ; 100 kW flat in July -> over in summer peak/sat/off
+    b = compute_bill(meter(reg=50, ns=20, sat=10, off=10), month_samples(2026, 7), "2026-07")
+    text = "\n".join(b["assumptions"])
+    assert "夏月不計非夏月契約" not in text
+    assert "兩段式：非夏月契約僅於夏月平日尖峰之超約門檻不計入" in text
+    assert "週六半尖峰與離峰之累計契約容量（夏月與非夏月）均含非夏月契約" in text
+    assert "週六半尖峰與離峰超約用週六半尖峰/離峰契約單價" in text      # unit-price sentence kept
+    # the computed thresholds agree with that wording
+    (peak,) = _over_items(b, "peak")
+    (sat,) = _over_items(b, "sat_semi_peak")
+    (off,) = _over_items(b, "off_peak")
+    assert peak["cumulative_contract_kw"] == pytest.approx(50)           # excludes non-summer 20
+    assert sat["cumulative_contract_kw"] == pytest.approx(50 + 20 + 10)  # includes it
+    assert off["cumulative_contract_kw"] == pytest.approx(50 + 20 + 10 + 10)
+
+
+def test_three_stage_note_does_not_claim_two_stage_rule():
+    b = compute_bill(meter(scheme="three_stage", reg=50, semi=20, sat=10, off=10),
+                     month_samples(2026, 7), "2026-07")
+    text = "\n".join(b["assumptions"])
+    assert "夏月不計非夏月契約" not in text and "兩段式" not in text
+    assert "週六半尖峰與離峰超約用週六半尖峰/離峰契約單價" in text

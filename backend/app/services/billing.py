@@ -254,10 +254,12 @@ def compute_bill(meter, samples: Sequence[Sample], month, *, book: Optional[Tari
         warnings.append("TODO: 離峰日日曆未核實（名單為空），國定假日暫以一般平日/週六計價")
 
     if over_total > 0:
-        assumptions.append(
-            "超約附加費單價假設：尖峰超約用經常契約單價、半尖峰超約用半尖峰契約單價、"
-            "週六半尖峰與離峰超約用週六半尖峰/離峰契約單價（台電規定未明載）；"
-            "夏月不計非夏月契約於累計契約容量")
+        note = ("超約附加費單價假設：尖峰超約用經常契約單價、半尖峰超約用半尖峰契約單價、"
+                "週六半尖峰與離峰超約用週六半尖峰/離峰契約單價（台電規定未明載）")
+        if scheme == "two_stage":
+            note += ("；兩段式：非夏月契約僅於夏月平日尖峰之超約門檻不計入；"
+                     "週六半尖峰與離峰之累計契約容量（夏月與非夏月）均含非夏月契約")
+        assumptions.append(note)
 
     coef_raw = getattr(meter, "industry_adjustment_coef", None)
     coef_defaulted = coef_raw is None
