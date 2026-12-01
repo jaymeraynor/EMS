@@ -74,7 +74,7 @@ Content-Type: application/json
 {"readings":[{"ts":"2026-07-01T08:00:00+08:00","power_kw":123.4,"energy_kwh_total":98765.4,"kvarh_total":23456.7}]}
 ```
 
-- API key 決定電表（body 沒有 meter_id）。`ts` 必須帶時區；`power_kw`、`energy_kwh_total`、`kvarh_total` 皆須為有限且 ≥ 0 的數字；單次最多 5000 筆；
+- API key 決定電表（body 沒有 meter_id）。`ts` 必須是帶明確時區的 ISO 8601 字串（`+08:00` 或 `Z`）；Unix epoch 數字（JSON 數字或數字字串，如 `1700000000`）與不帶時區的時間一律拒收（422）；`power_kw`、`energy_kwh_total`、`kvarh_total` 皆須為有限且 ≥ 0 的數字；單次最多 5000 筆；
   時間不可晚於現在 + `INGEST_MAX_FUTURE_SKEW_S`。
 - 累計電能（`energy_kwh_total`、`kvarh_total`）不可倒退（與已存資料及同批資料比較），違反回 422 並指出第幾筆（`{"item": n, "error": …}`）。
 - 重複（同電表同時間）不報錯，略過並計數。回應 `{"received":…, "inserted":…, "duplicates":…}`。金鑰無效 → 401。

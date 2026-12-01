@@ -260,3 +260,79 @@ def test_import_50000_rows_with_history_is_fast(client, world, meter_a, db_sessi
     assert r.status_code == 200, r.text[:300]
     assert r.json()["inserted"] == n
     assert secs < 30
+
+
+# ---------------------------------------------------------------------------------------------
+# R5 P2 (2): explicit timezone required; Unix epoch timestamps rejected
+# ---------------------------------------------------------------------------------------------
+import re
+from pathlib import Path
+
+from app import schemas
+
+BAD_TS = [1700000000, 1700000000.5, True, "1700000000", "1700000000.5", " 1700000000 ", "-1", "1e9",
+          "2026-07-01T08:00:00", "2026-07-01 08:00:00", "2026-07-01", "", "   ", None]
+GOOD_TS = ["2026-07-01T08:00:00+08:00", "2026-07-01T00:00:00Z", "2026-07-01T00:00:00.250Z",
+           "2026-07-01 08:00:00+08:00", "2026-07-01T08:00+0800", "2026-07-01T00:00:00z"]
+
+
+@pytest.mark.parametrize("ts", BAD_TS, ids=repr)
+def test_reading_in_rejects_epoch_numbers_naive_and_empty(ts):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError) as ei:
+        ReadingIn(ts=ts, power_kw=1)
+    if ts is not None and ts != "" and ts != "   ":
+        assert "explicit timezone offset" in str(ei.value) or "ISO 8601" in str(ei.value)
+
+
+@pytest.mark.parametrize("ts", GOOD_TS)
+def test_reading_in_accepts_iso_with_offset(ts):
+    r = ReadingIn(ts=ts, power_kw=1)
+    assert r.ts.utcoffset() == timedelta(0)
+    assert r.ts.year == 2026
+
+
+def test_reading_in_accepts_aware_datetime_and_rejects_naive_datetime():
+    from pydantic import ValidationError
+    assert ReadingIn(ts=datetime(2026, 7, 1, tzinfo=UTC), power_kw=1)
+    with pytest.raises(ValidationError):
+        ReadingIn(ts=datetime(2026, 7, 1), power_kw=1)
+
+
+@pytest.mark.parametrize("ts", [1700000000, 1700000000.5, "1700000000"], ids=repr)
+def test_json_ingest_rejects_epoch_and_stores_nothing(client, meter_a, db_session, ts):
+    body, key = meter_a
+    r = client.post("/api/v1/ingest", headers={"X-API-Key": key},
+                    json={"readings": [{"ts": ts, "power_kw": 1.0}]})
+    assert r.status_code == 422
+    assert _count(db_session, body["id"]) == 0
+
+
+def test_json_ingest_accepts_z_and_offset(client, meter_a, db_session):
+    body, key = meter_a
+    r = client.post("/api/v1/ingest", headers={"X-API-Key": key}, json={"readings": [
+        {"ts": "2026-07-01T00:00:00Z", "power_kw": 1.0},
+        {"ts": "2026-07-01T08:01:00+08:00", "power_kw": 1.0}]})
+    assert r.status_code == 200 and r.json()["inserted"] == 2
+
+
+def test_csv_numeric_ts_cell_rejected_with_row_number(client, world, meter_a, db_session):
+    csv_ = ("ts,power_kw\n2026-07-01T00:00:00Z,1\n1700000000,2\n2026-07-01T00:02:00Z,3\n"
+            "1700000000.5,4\n").encode()
+    r = _upload(client, world.h_oa_a, meter_a[0]["id"], csv_)
+    assert r.status_code == 422
+    errs = r.json()["detail"]
+    assert [e["row"] for e in errs] == [3, 5]
+    assert "timezone" in errs[0]["error"]
+    assert _count(db_session, meter_a[0]["id"]) == 0
+
+
+def test_readme_json_ingest_example_parses_with_ingest_body():
+    import json
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    sec = readme.split("## 電表資料上傳 API", 1)[1]
+    block = re.search(r"```http\n(.*?)```", sec, re.S).group(1)
+    payload = block.split("\n\n", 1)[1].strip()
+    body = schemas.IngestBody.model_validate(json.loads(payload))
+    assert body.readings[0].ts == datetime(2026, 7, 1, 0, 0, tzinfo=UTC)
+    assert "Unix" in sec and "epoch" in sec          # README states epoch numbers are rejected

@@ -4,12 +4,12 @@
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-247 passed, 2 skipped
+274 passed, 2 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-248 passed, 1 skipped
+275 passed, 1 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -26,3 +26,5 @@ R5 P1 新增測試：`backend/tests/test_review_r5.py`（兩段式夏／非夏�
 R5 P2（批次查詢暫存器＋CSV 列數上限）新增測試：`backend/tests/test_review_r5.py`（14 個案例；修正前 7 個失敗：分批邊界、查詢數上限 ×3、`MAX_CSV_ROWS` 設定、超過上限回 413、parse_csv 超過即停止；其餘為與舊行為一致的正確性回歸測試）。既有測試未修改。
 
 50,000 列（含兩個暫存器）匯入已有歷史資料的電表（`test_import_50000_rows_with_history_is_fast`，含 CSV 解析、驗證與寫入，經 API）實測：SQLite 2.92 秒；PostgreSQL 17 6.71 秒（nginx 逾時為 60 秒）。
+
+R5 P2（明確時區／拒收 epoch）新增測試：`backend/tests/test_review_r5.py`（27 個案例，含參數化；修正前 16 個失敗）：ReadingIn 拒收 JSON 整數／浮點／布林／數字字串／無時區字串／空字串，接受 `Z`、`+08:00`；JSON API 與 CSV（含列號）皆驗證且不寫入；README 的 JSON 範例以 `IngestBody` 解析。既有測試未修改。

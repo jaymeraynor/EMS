@@ -146,6 +146,10 @@ MAX_POWER_KW = 1e7        # 10 GW
 MAX_REGISTER = 1e12       # cumulative kWh / kvarh
 
 
+_ISO_WITH_OFFSET = re.compile(
+    r"\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?([Zz]|[+-]\d{2}(:?\d{2})?)")
+
+
 class ReadingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ts: AwareDatetime
@@ -153,6 +157,18 @@ class ReadingIn(BaseModel):
     power_kw: float = Field(ge=0, le=MAX_POWER_KW, allow_inf_nan=False)
     energy_kwh_total: Optional[float] = Field(default=None, ge=0, le=MAX_REGISTER, allow_inf_nan=False)
     kvarh_total: Optional[float] = Field(default=None, ge=0, le=MAX_REGISTER, allow_inf_nan=False)
+
+    @field_validator("ts", mode="before")
+    @classmethod
+    def _explicit_timezone(cls, v):
+        """Only ISO 8601 text with an explicit offset/Z (or an already-aware datetime) is accepted;
+        pydantic would otherwise read numbers / numeric strings as Unix epoch seconds."""
+        if isinstance(v, datetime):
+            return v            # naive ones are rejected by AwareDatetime
+        if isinstance(v, str) and _ISO_WITH_OFFSET.fullmatch(v):
+            return v
+        raise ValueError("ts must be an ISO 8601 timestamp with an explicit timezone offset "
+                         "(e.g. 2026-07-01T08:00:00+08:00 or ...Z); Unix epoch numbers are not accepted")
 
     @field_validator("ts")
     @classmethod
