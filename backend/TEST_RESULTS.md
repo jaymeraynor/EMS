@@ -1,15 +1,15 @@
 # 測試結果
 
-日期：2026-12-02　Python 3.12.16（code review R6 處理後）
+日期：2026-12-02　Python 3.12.16（code review R7 P1 處理後）
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-303 passed, 2 skipped
+305 passed, 3 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-304 passed, 1 skipped
+306 passed, 2 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -40,3 +40,5 @@ R6 P2（據點 summary 分離模擬電表）新增測試：`backend/tests/test_r
 R6 P2（重複電價版本識別）新增測試：`backend/tests/test_review_r6.py`（9 個案例；修正前 7 個失敗：重複版本拒收、strip 後重複、空白版本 ×2、繞過檢查的帳單不得覆寫、帳單 API 422、啟動快速失敗；其餘為既有行為的回歸：相異版本逐日分段計費、隨附電價檔版本唯一）。既有測試未修改。
 
 R6 P3（超約說明文字）新增測試：`backend/tests/test_review_r6.py`（2 個案例；修正前 2 個皆失敗：兩段式說明含新文字且同一測試驗證夏月尖峰門檻不含、週六半尖峰／離峰門檻含非夏月契約；三段式不得出現兩段式規則）。既有測試未修改。
+
+R7 P1（變更 `is_demo` 前先鎖電表）新增測試：`backend/tests/test_review_r7.py`（3 個測試函式；修正前各後端 2 個失敗：PATCH 未呼叫電表鎖［兩後端］、SQLite 未於讀數檢查前取得 BEGIN IMMEDIATE、PostgreSQL 首次上傳進行中 PATCH 未等待鎖而回 200 而非 409；各後端另有 1 項因方言不同而略過）。既有測試未修改。

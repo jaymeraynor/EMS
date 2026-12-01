@@ -6,6 +6,7 @@ from sqlalchemy import exists, select
 
 from app import models, schemas, security
 from app.deps import DB, CurrentUser, MeterOfUser, WritableMeter, WriterUser, get_site_for
+from app.services.ingest import lock_meter
 
 router = APIRouter(tags=["meters"])
 
@@ -42,6 +43,13 @@ def get_meter(meter: MeterOfUser):
 def update_meter(body: schemas.MeterUpdate, meter: WritableMeter, db: DB):
     # Simulated/real provenance lives on the meter only (readings carry no flag), so it must not
     # change once any reading exists, in either direction. Checked before anything is applied.
+    # Take the ingestion meter lock first (SQLite: BEGIN IMMEDIATE, Postgres: FOR UPDATE) so an
+    # in-flight first upload commits before we look, then re-read the meter so the comparison
+    # uses the committed value. The lock is held until the commit below. The dependency only
+    # SELECTed (pysqlite opens no transaction for reads), so the write lock can be taken here.
+    if body.is_demo is not None:
+        lock_meter(db, meter.id)
+        db.refresh(meter)
     if (body.is_demo is not None and body.is_demo != meter.is_demo
             and db.scalar(select(exists().where(models.Reading.meter_id == meter.id)))):
         raise HTTPException(409, "電表已有讀數，不可變更模擬/真實標記；請另建新電表")

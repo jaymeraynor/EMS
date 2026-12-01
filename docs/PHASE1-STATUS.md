@@ -120,3 +120,15 @@
   - 已處理：電價是 YAML 版本檔（非資料庫表、也沒有建立電價的 API），故不適用 DB 唯一限制式／Alembic migration；「唯一性」在 `TariffBook` 建構時強制：`version` 去除空白後重複 → `TariffError(電價版本識別重複: …)`（帳單 API 對應 422），空白版本由 pydantic 拒收。深度防禦：`compute_bill` 的費率表與分段改以版本在電價簿中的位置為鍵（輸出的 `tariff_version` 字串不變），即使重複也不會覆寫。快速失敗：非 test 環境的 `validate_for_startup` 會載入預設電價簿（本機檔案、無網路、確定性，風險低），並有測試確認隨附電價檔版本唯一。
 - ✅ [P3] 帳單 assumptions 文字仍說「夏月門檻不計非夏月契約」，與 R5 P1 修正後的計算（只排除夏月平日尖峰）不一致。（`backend/app/services/billing.py`）
   - 已處理：說明改為「兩段式：非夏月契約僅於夏月平日尖峰之超約門檻不計入；週六半尖峰與離峰之累計契約容量（夏月與非夏月）均含非夏月契約」，只在兩段式帳單出現；三段式不使用非夏月契約，故省略該句。單價假設句保留。
+
+## Code review R7（2026-12-02，base master）
+
+R6 區段與表格其餘內容未變更。
+
+已處理：
+- [P1] `PATCH /meters/{id}` 變更 `is_demo` 時，先取得與讀數寫入相同的電表鎖（`ingest.lock_meter`；SQLite 為 `BEGIN IMMEDIATE`，PostgreSQL 為 `SELECT … FOR UPDATE`），再 `db.refresh(meter)`，之後才檢查 `is_demo` 與讀數是否存在；鎖持續到 commit。依賴只做 SELECT（pysqlite 讀取不開交易），故寫鎖可於檢查前取得。舊名 `_lock_meter` 保留為別名。測試見 `backend/tests/test_review_r7.py`。
+
+未處理（open，依指示只記錄）：
+- [P2] 年度範疇二 `load_samples()` 一次載入整年讀數，每秒上傳的電表一年 >3,100 萬筆，可能耗盡記憶體；應分批串流並跨批保留前一筆。
+- [P2] 電價 schema 接受 `includes_vat: false`，但 compute_bill 不加營業稅且一律標示含稅；應在驗證時拒收或正確換算。
+- [P3] `GET` 讀數查詢的時間界限（如 `0001-01-01T00:00:00+08:00`）轉 UTC 會溢位回 500，應先正規化並回 422。

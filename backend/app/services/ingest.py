@@ -110,7 +110,7 @@ def store_readings(db: Session, meter: models.Meter, items: Sequence[ReadingIn],
     raise AssertionError("unreachable")
 
 
-def _lock_meter(db: Session, meter_id: int) -> None:
+def lock_meter(db: Session, meter_id: int) -> None:
     """Serialise writers per meter: hold the meter row lock until commit/rollback.
 
     The cumulative-register check reads existing readings, so two concurrent batches
@@ -125,8 +125,11 @@ def _lock_meter(db: Session, meter_id: int) -> None:
     db.execute(select(models.Meter.id).where(models.Meter.id == meter_id).with_for_update())
 
 
+_lock_meter = lock_meter    # backwards-compatible alias
+
+
 def _store_once(db, meter, items, source, user_id) -> dict:
-    _lock_meter(db, meter.id)
+    lock_meter(db, meter.id)
     received = len(items)
     seen: set[datetime] = set()
     fresh: list[tuple[int, ReadingIn]] = []
