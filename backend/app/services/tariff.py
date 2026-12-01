@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 TARIFF_DIR = Path(__file__).resolve().parent.parent / "data" / "tariffs"
 
@@ -57,13 +57,20 @@ class VoltageRates(_Strict):
 class TariffVersion(_Strict):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    version: str
+    version: str = Field(min_length=1)
     effective_from: date
     effective_to: Optional[date] = None   # inclusive last day; None = open-ended
     source_url: str
     verified_on: date
     includes_vat: bool
     tables: dict[str, VoltageRates] = Field(alias="rates")
+
+    @field_validator("version")
+    @classmethod
+    def _version_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("version 不可為空白")
+        return v
 
     def rates(self, voltage: str, scheme: str, summer: bool) -> SeasonRates:
         try:
@@ -78,6 +85,12 @@ class TariffVersion(_Strict):
 
 class TariffBook:
     def __init__(self, versions: list[TariffVersion]):
+        seen: set[str] = set()
+        for v in versions:     # a version id is the key of its rates: it must identify exactly one table
+            ident = v.version.strip()
+            if ident in seen:
+                raise TariffError(f"電價版本識別重複: {ident}")
+            seen.add(ident)
         ordered = sorted(versions, key=lambda v: v.effective_from)
         for a, b in zip(ordered, ordered[1:]):
             if a.effective_to is None or a.effective_to >= b.effective_from:

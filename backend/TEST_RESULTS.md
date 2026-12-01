@@ -4,12 +4,12 @@
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-292 passed, 2 skipped
+301 passed, 2 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-293 passed, 1 skipped
+302 passed, 1 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -36,3 +36,5 @@ R5 合計新增 49 個案例（P2 批次 14、P2 時區 27、P3 8）。
 R6 P2（`is_demo` 鎖定）新增測試：`backend/tests/test_review_r6.py`（6 個案例；修正前 3 個失敗：兩個方向有讀數時 PATCH 應回 409 且同請求其他欄位不套用、組織範疇二不變；其餘為無讀數可翻轉／同值允許的正確性回歸）。既有測試未修改。
 
 R6 P2（據點 summary 分離模擬電表）新增測試：`backend/tests/test_review_r6.py`（4 個案例；修正前 4 個全失敗：真實＋模擬混合、模擬電表缺口不影響真實尖峰、僅模擬、僅真實）。既有測試未修改。
+
+R6 P2（重複電價版本識別）新增測試：`backend/tests/test_review_r6.py`（9 個案例；修正前 7 個失敗：重複版本拒收、strip 後重複、空白版本 ×2、繞過檢查的帳單不得覆寫、帳單 API 422、啟動快速失敗；其餘為既有行為的回歸：相異版本逐日分段計費、隨附電價檔版本唯一）。既有測試未修改。

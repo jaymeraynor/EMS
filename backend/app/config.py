@@ -83,3 +83,6 @@ def validate_for_startup(s: Settings) -> None:
         raise RuntimeError(f"JWT_SECRET still contains the '{PLACEHOLDER}' placeholder from .env.example")
     if PLACEHOLDER in _db_password(os.environ).lower():
         raise RuntimeError(f"The database password still contains the '{PLACEHOLDER}' placeholder from .env.example")
+    # fail fast on a broken/duplicated tariff book (local YAML files: deterministic, no network)
+    from app.services.tariff import load_default_book
+    load_default_book()

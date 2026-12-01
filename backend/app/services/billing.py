@@ -17,7 +17,7 @@ from app.services import tou
 from app.services.energy import (
     DEFAULT_MAX_GAP_MINUTES, TAIPEI, Sample, blocks_between, month_window, register_total_covered,
 )
-from app.services.tariff import BasicRates, TariffBook, load_default_book
+from app.services.tariff import BasicRates, TariffBook, TariffVersion, load_default_book
 
 SCHEMES = ("two_stage", "three_stage")
 PERIODS = (tou.PEAK, tou.SEMI_PEAK, tou.SAT_SEMI_PEAK, tou.OFF_PEAK)
@@ -184,15 +184,17 @@ def compute_bill(meter, samples: Sequence[Sample], month, *, book: Optional[Tari
     assumptions = ["TODO: 台電實際計費期間依抄表日，此處以 Asia/Taipei 日曆月計算"]
     warnings: list[str] = []
 
-    # segments = consecutive days sharing (tariff version, season)
-    seg_days: "OrderedDict[tuple[str, bool], int]" = OrderedDict()
-    day_seg: dict[date, tuple[str, bool]] = {}
-    versions = {}
+    # segments = consecutive days sharing (tariff version, season). Versions are keyed by their
+    # position in the book, never by the display string, so equal strings cannot overwrite each other.
+    seg_days: "OrderedDict[tuple[int, bool], int]" = OrderedDict()
+    day_seg: dict[date, tuple[int, bool]] = {}
+    versions: dict[int, "TariffVersion"] = {}
     d = date(year, mon, 1)
     while d < end.astimezone(TAIPEI).date():
         v = book.version_for(d)
-        key = (v.version, tou.is_summer(d))
-        versions[v.version] = v
+        idx = next(i for i, bv in enumerate(book.versions) if bv is v)
+        key = (idx, tou.is_summer(d))
+        versions[idx] = v
         seg_days[key] = seg_days.get(key, 0) + 1
         day_seg[d] = key
         d += timedelta(days=1)
@@ -235,7 +237,7 @@ def compute_bill(meter, samples: Sequence[Sample], month, *, book: Optional[Tari
         for it in over_contract(scheme, summer, seg_demand[(ver, summer)], contracts, rates.basic):
             share = it.amount * days / n_days    # monthly rule: prorate by days like the basic charge
             row = it.as_dict()
-            row.update(season="summer" if summer else "non_summer", tariff_version=ver,
+            row.update(season="summer" if summer else "non_summer", tariff_version=versions[ver].version,
                        segment_days=days, segment_amount=row["amount"], amount=money(share))
             over_items.append(row)
             over_total += share
@@ -287,8 +289,8 @@ def compute_bill(meter, samples: Sequence[Sample], month, *, book: Optional[Tari
     total = money(base + pf_info["amount"] + over_r)
     return {
         "month": f"{year:04d}-{mon:02d}",
-        "tariff_version": next(iter(versions)),
-        "tariff_versions": list(versions),
+        "tariff_version": next(iter(versions.values())).version,
+        "tariff_versions": [v.version for v in versions.values()],
         "voltage": voltage,
         "scheme": scheme,
         "kwh_by_period": kwh_by_period,

@@ -116,5 +116,6 @@
   - 已處理：電表一旦有任何讀數，`is_demo` 即不可變更（**兩個方向都鎖**）：PATCH 帶不同值回 409「電表已有讀數，不可變更模擬/真實標記；請另建新電表」，且該請求完全不套用；同值或無讀數時仍可修改。設計決定：不自動刪讀數（破壞性、不可逆）、不改 schema；模擬→真實會把合成資料洗進範疇二，真實→模擬會讓真實資料悄悄退出範疇二。`seed-demo` 只建立新電表，無其他路徑會改既有電表的 `is_demo`。
 - ✅ [P2] 據點 summary 把真實與模擬電表的度數／需量加在一起；應像組織範疇二一樣分開。（`backend/app/routers/energy.py`）
   - 已處理：頂層 `kwh`／`max_simultaneous_demand_kw`／`max_demand_block_start`／`incomplete_blocks` 只含真實電表；模擬電表另以 `simulated_` 前綴回報。兩組以同一個 `_aggregate` 各自獨立計算（逐區塊加總再取最大、完整性規則相同），模擬電表缺口不會壓低真實尖峰。某組沒有電表時為 0／0.0／null／0。前端沒有使用 `/summary`，無需調整。
-- [P2] 兩個電價檔若 `version` 字串相同（生效期間不重疊）可通過驗證，月中換版時後者會覆蓋前者費率；載入時應拒絕重複版本代號。（`backend/app/services/tariff.py`）
+- ✅ [P2] 兩個電價檔若 `version` 字串相同（生效期間不重疊）可通過驗證，月中換版時後者會覆蓋前者費率；載入時應拒絕重複版本代號。（`backend/app/services/tariff.py`）
+  - 已處理：電價是 YAML 版本檔（非資料庫表、也沒有建立電價的 API），故不適用 DB 唯一限制式／Alembic migration；「唯一性」在 `TariffBook` 建構時強制：`version` 去除空白後重複 → `TariffError(電價版本識別重複: …)`（帳單 API 對應 422），空白版本由 pydantic 拒收。深度防禦：`compute_bill` 的費率表與分段改以版本在電價簿中的位置為鍵（輸出的 `tariff_version` 字串不變），即使重複也不會覆寫。快速失敗：非 test 環境的 `validate_for_startup` 會載入預設電價簿（本機檔案、無網路、確定性，風險低），並有測試確認隨附電價檔版本唯一。
 - [P3] 帳單 assumptions 文字仍說「夏月門檻不計非夏月契約」，與 R5 P1 修正後的計算（只排除夏月平日尖峰）不一致。（`backend/app/services/billing.py`）

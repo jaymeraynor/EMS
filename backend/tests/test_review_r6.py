@@ -132,3 +132,105 @@ def test_only_real_meters_leaves_simulated_totals_empty(client, world):
     assert s["kwh"] == pytest.approx(100.0)
     assert (s["simulated_kwh"], s["simulated_max_simultaneous_demand_kw"],
             s["simulated_max_demand_block_start"], s["simulated_incomplete_blocks"]) == (0, 0.0, None, 0)
+
+
+# ---------------------------------------------------------------------------------------------
+# R6 P2 (3): duplicate tariff version identifiers
+# ---------------------------------------------------------------------------------------------
+import yaml  # noqa: E402
+
+from app.services import tariff as tariff_mod  # noqa: E402
+from app.services.billing import compute_bill  # noqa: E402
+from app.services.tariff import TariffBook, TariffError, load_default_book, load_tariff_file  # noqa: E402
+from tests.test_bill import meter, month_samples  # noqa: E402
+
+
+def _two_versions(v1_name, v2_name):
+    """v1 = shipped rates until 2026-07-15; v2 from 07-16 with energy rates x2."""
+    base = load_default_book().version_for(datetime(2026, 7, 1).date())
+    v1 = base.model_copy(deep=True, update={"version": v1_name, "effective_to": datetime(2026, 7, 15).date()})
+    v2 = base.model_copy(deep=True, update={"version": v2_name, "effective_from": datetime(2026, 7, 16).date(),
+                                            "effective_to": None})
+    for volt in v2.tables.values():
+        for scheme in (volt.two_stage, volt.three_stage):
+            for season in (scheme.summer, scheme.non_summer):
+                for f in ("peak", "semi_peak", "sat_semi_peak", "off_peak"):
+                    if getattr(season.energy, f) is not None:
+                        setattr(season.energy, f, getattr(season.energy, f) * 2)
+    return v1, v2
+
+
+def test_book_rejects_duplicate_version_with_disjoint_dates():
+    v1, v2 = _two_versions("same", "same")
+    with pytest.raises(TariffError, match="same"):
+        TariffBook([v1, v2])
+
+
+def test_book_rejects_duplicate_version_after_strip():
+    v1, v2 = _two_versions("same", " same ")
+    with pytest.raises(TariffError, match="電價版本識別重複"):
+        TariffBook([v1, v2])
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_blank_version_rejected(name, tmp_path):
+    base = load_default_book().versions[0]
+    data = yaml.safe_load((tariff_mod.TARIFF_DIR / "taipower-2025-10-01.yaml").read_text(encoding="utf-8"))
+    data["version"] = name
+    f = tmp_path / "blank.yaml"
+    f.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(TariffError):
+        load_tariff_file(f)
+    assert base.version  # shipped file is untouched
+
+
+def test_distinct_versions_bill_each_day_at_own_rates():
+    v1, v2 = _two_versions("v1", "v2")
+    b = compute_bill(meter(), month_samples(2026, 7), "2026-07", book=TariffBook([v1, v2]))
+    assert b["energy_charge"] == pytest.approx(518328.00)
+    assert b["tariff_versions"] == ["v1", "v2"]
+
+
+def test_billing_never_overwrites_even_if_duplicate_check_is_bypassed():
+    v1, v2 = _two_versions("dup", "dup")
+    book = object.__new__(TariffBook)     # bypass __init__ (hypothetical corrupt book)
+    book.versions = [v1, v2]
+    b = compute_bill(meter(), month_samples(2026, 7), "2026-07", book=book)
+    assert b["energy_charge"] == pytest.approx(518328.00)   # NOT charged all-v2 (x2 everywhere)
+    assert b["tariff_version"] == "dup"
+
+
+def test_bill_api_returns_422_for_duplicate_book(client, world, meter_a, monkeypatch, tmp_path):
+    src = yaml.safe_load((tariff_mod.TARIFF_DIR / "taipower-2025-10-01.yaml").read_text(encoding="utf-8"))
+    a, b2 = dict(src), dict(src)
+    a["effective_to"] = datetime(2026, 7, 15).date()
+    b2["effective_from"] = datetime(2026, 7, 16).date()
+    b2["effective_to"] = None
+    for name, d in (("a.yaml", a), ("b.yaml", b2)):
+        (tmp_path / name).write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(tariff_mod, "TARIFF_DIR", tmp_path)
+    r = client.get(f"{API}/meters/{meter_a[0]['id']}/bill?month=2026-07", headers=world.h_oa_a)
+    assert r.status_code == 422
+    assert "電價版本識別重複" in r.json()["detail"]
+
+
+def test_shipped_tariff_book_loads_with_unique_versions():
+    names = [v.version for v in load_default_book().versions]
+    assert len(names) == len(set(names)) and all(n.strip() for n in names)
+
+
+def test_startup_fails_fast_on_broken_tariff_book(monkeypatch, tmp_path):
+    from app.main import create_app
+    src = yaml.safe_load((tariff_mod.TARIFF_DIR / "taipower-2025-10-01.yaml").read_text(encoding="utf-8"))
+    a, b2 = dict(src), dict(src)
+    a["effective_to"] = datetime(2026, 7, 15).date()
+    b2["effective_from"] = datetime(2026, 7, 16).date()
+    b2["effective_to"] = None
+    for name, d in (("a.yaml", a), ("b.yaml", b2)):
+        (tmp_path / name).write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(tariff_mod, "TARIFF_DIR", tmp_path)
+    monkeypatch.setenv("EMS_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET", "s" * 40)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://ems:secret@db/ems")
+    with pytest.raises(TariffError, match="電價版本識別重複"):
+        create_app()
