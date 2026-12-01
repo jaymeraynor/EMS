@@ -61,3 +61,74 @@ def test_same_value_is_demo_with_readings_is_ok_and_other_fields_patch(client, w
     assert r.status_code == 200 and r.json()["name"] == "renamed" and r.json()["is_demo"] is True
     r = client.patch(f"{API}/meters/{mid}", headers=world.h_oa_a, json={"contract_regular_kw": 150})
     assert r.status_code == 200
+
+
+# ---------------------------------------------------------------------------------------------
+# R6 P2 (2): site summary keeps real and simulated meters apart
+# ---------------------------------------------------------------------------------------------
+from datetime import timedelta  # noqa: E402
+
+
+def _feed(client, key, minutes, power):
+    """Readings every 5 min from Taipei 2026-07-02 00:00 for `minutes` minutes (inclusive)."""
+    t0 = U(2026, 7, 1, 16)
+    items = [{"ts": (t0 + timedelta(minutes=i)).isoformat(), "power_kw": power}
+             for i in range(0, minutes + 1, 5)]
+    r = client.post(f"{API}/ingest", headers={"X-API-Key": key}, json={"readings": items})
+    assert r.status_code == 200, r.text
+
+
+def _meter_with_key(client, world, name, is_demo):
+    r = client.post(f"{API}/meters", headers=world.h_oa_a, json={
+        "site_id": world.site_a.id, "name": name, "voltage": "high", "scheme": "two_stage",
+        "customer_category": "industrial", "is_demo": is_demo})
+    assert r.status_code == 201, r.text
+    return r.json()["api_key"]
+
+
+def _summary(client, world):
+    r = client.get(f"{API}/sites/{world.site_a.id}/summary?date=2026-07-02", headers=world.h_oa_a)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_summary_top_level_is_real_only_and_simulated_is_separate(client, world):
+    _feed(client, _meter_with_key(client, world, "real", False), 60, 100.0)
+    _feed(client, _meter_with_key(client, world, "sim", True), 60, 40.0)
+    s = _summary(client, world)
+    assert len(s["meters"]) == 2 and {m["is_demo"] for m in s["meters"]} == {True, False}
+    assert s["kwh"] == pytest.approx(100.0)
+    assert s["max_simultaneous_demand_kw"] == pytest.approx(100.0)
+    assert s["max_demand_block_start"].startswith("2026-07-02T0")  # ties: last complete block
+    assert s["simulated_kwh"] == pytest.approx(40.0)
+    assert s["simulated_max_simultaneous_demand_kw"] == pytest.approx(40.0)
+    assert s["simulated_max_demand_block_start"].startswith("2026-07-02T0")
+    assert s["incomplete_blocks"] == s["simulated_incomplete_blocks"] == 96 - 4
+
+
+def test_demo_gap_does_not_suppress_real_peak(client, world):
+    _feed(client, _meter_with_key(client, world, "real", False), 60, 100.0)
+    _feed(client, _meter_with_key(client, world, "sim", True), 15, 40.0)   # demo stops at 00:15
+    s = _summary(client, world)
+    assert s["incomplete_blocks"] == 96 - 4                  # unaffected by the demo gap
+    assert s["max_simultaneous_demand_kw"] == pytest.approx(100.0)
+    assert s["kwh"] == pytest.approx(100.0)
+    assert s["simulated_incomplete_blocks"] == 96 - 1
+    assert s["simulated_kwh"] == pytest.approx(10.0)
+
+
+def test_only_demo_meters_leaves_real_totals_empty(client, world):
+    _feed(client, _meter_with_key(client, world, "sim", True), 60, 40.0)
+    s = _summary(client, world)
+    assert (s["kwh"], s["max_simultaneous_demand_kw"], s["max_demand_block_start"],
+            s["incomplete_blocks"]) == (0, 0.0, None, 0)
+    assert s["simulated_kwh"] == pytest.approx(40.0)
+    assert s["simulated_max_simultaneous_demand_kw"] == pytest.approx(40.0)
+
+
+def test_only_real_meters_leaves_simulated_totals_empty(client, world):
+    _feed(client, _meter_with_key(client, world, "real", False), 60, 100.0)
+    s = _summary(client, world)
+    assert s["kwh"] == pytest.approx(100.0)
+    assert (s["simulated_kwh"], s["simulated_max_simultaneous_demand_kw"],
+            s["simulated_max_demand_block_start"], s["simulated_incomplete_blocks"]) == (0, 0.0, None, 0)

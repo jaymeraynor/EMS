@@ -59,34 +59,47 @@ def demand(meter: MeterOfUser, db: DB, date: date):
     }
 
 
-@router.get("/sites/{site_id}/summary")
-def site_summary(site_id: int, db: DB, user: CurrentUser, date: date):
-    """Site totals; simultaneous demand = per-block sum across meters, then the max over blocks."""
-    site = get_site_for(db, user, site_id)
-    meters = db.scalars(select(models.Meter).where(models.Meter.site_id == site.id)
-                        .order_by(models.Meter.id)).all()
-    lo, hi = _window(date)
-    gap = get_settings().max_gap_minutes
-    per_meter, sums, all_complete = [], None, None
-    for m in meters:
-        blocks = demand_blocks(load_samples(db, m.id, lo, hi), date, gap)
-        per_meter.append({"meter_id": m.id, "name": m.name, "is_demo": m.is_demo,
-                          "kwh": sum(b.kwh for b in blocks),
-                          "coverage": sum(b.coverage for b in blocks) / len(blocks)})
-        if sums is None:
+def _aggregate(block_lists: list, lo) -> dict:
+    """Simultaneous demand = per-block sum across the given meters, then the max over complete blocks."""
+    sums, all_complete = [], []
+    for blocks in block_lists:
+        if not sums:
             sums = [0.0] * len(blocks)
             all_complete = [True] * len(blocks)
         for i, b in enumerate(blocks):
             sums[i] += b.demand_kw
             all_complete[i] = all_complete[i] and b.complete
-    sums, all_complete = sums or [], all_complete or []
     valid = [(s, i) for i, (s, c) in enumerate(zip(sums, all_complete)) if c]
     peak = max(valid, default=(0.0, None))
     return {
-        "site_id": site.id, "date": date.isoformat(), "meters": per_meter,
-        "kwh": sum(m["kwh"] for m in per_meter),
+        "kwh": sum(b.kwh for blocks in block_lists for b in blocks),
         "max_simultaneous_demand_kw": peak[0],
         "max_demand_block_start": (lo.astimezone(TAIPEI) + timedelta(minutes=15 * peak[1])).isoformat()
         if peak[1] is not None else None,
         "incomplete_blocks": len(all_complete) - sum(all_complete),
+    }
+
+
+@router.get("/sites/{site_id}/summary")
+def site_summary(site_id: int, db: DB, user: CurrentUser, date: date):
+    """Site totals. Top-level figures cover real meters only; simulated (is_demo) meters are
+    aggregated independently under the `simulated_` prefix (as in the org Scope 2 endpoint)."""
+    site = get_site_for(db, user, site_id)
+    meters = db.scalars(select(models.Meter).where(models.Meter.site_id == site.id)
+                        .order_by(models.Meter.id)).all()
+    lo, hi = _window(date)
+    gap = get_settings().max_gap_minutes
+    per_meter, real_blocks, demo_blocks = [], [], []
+    for m in meters:
+        blocks = demand_blocks(load_samples(db, m.id, lo, hi), date, gap)
+        per_meter.append({"meter_id": m.id, "name": m.name, "is_demo": m.is_demo,
+                          "kwh": sum(b.kwh for b in blocks),
+                          "coverage": sum(b.coverage for b in blocks) / len(blocks)})
+        (demo_blocks if m.is_demo else real_blocks).append(blocks)
+    real = _aggregate(real_blocks, lo)
+    demo = _aggregate(demo_blocks, lo)
+    return {
+        "site_id": site.id, "date": date.isoformat(), "meters": per_meter,
+        **real,
+        **{f"simulated_{k}": v for k, v in demo.items()},
     }
