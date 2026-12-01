@@ -54,3 +54,209 @@ def test_three_stage_ignores_non_summer_contract():
     assert items["semi_peak"].cumulative_contract_kw == pytest.approx(150)
     assert items["sat_semi_peak"].cumulative_contract_kw == pytest.approx(170)
     assert items["off_peak"].cumulative_contract_kw == pytest.approx(180)
+
+
+# ---------------------------------------------------------------------------------------------
+# R5 P2 (1): batched register lookups + CSV row limit
+# ---------------------------------------------------------------------------------------------
+import time
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import event, insert
+
+from app import models
+from app.schemas import ReadingIn
+from app.services import ingest as ingest_svc
+from app.services.ingest import IngestRejected, store_readings
+
+UTC = timezone.utc
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _mins(n, secs=0):
+    return T0 + timedelta(minutes=n, seconds=secs)
+
+
+def _ri(ts, kwh=None, kvarh=None, kw=1.0):
+    return ReadingIn(ts=ts, power_kw=kw, energy_kwh_total=kwh, kvarh_total=kvarh)
+
+
+def _stored(db, meter, rows):
+    """rows: (ts, kwh, kvarh)"""
+    db.execute(insert(models.Reading), [
+        {"meter_id": meter.id, "ts": t, "power_kw": 1.0, "energy_kwh_total": a, "kvarh_total": b,
+         "source": "api", "received_at": T0} for t, a, b in rows])
+    db.commit()
+
+
+@pytest.fixture()
+def meter_row(db_session, meter_a):
+    return db_session.get(models.Meter, meter_a[0]["id"])
+
+
+def _reject(db, meter, items):
+    with pytest.raises(IngestRejected) as ei:
+        store_readings(db, meter, items, "api")
+    return ei.value.errors
+
+
+def test_batched_decrease_vs_stored_earlier(db_session, meter_row):
+    _stored(db_session, meter_row, [(_mins(0), 100.0, None)])
+    errs = _reject(db_session, meter_row, [_ri(_mins(5), kwh=50.0)])
+    assert errs == [{"index": 0, "error": "energy_kwh_total 50.0 is lower than the earlier value 100.0"}]
+
+
+def test_batched_incoming_above_later_stored(db_session, meter_row):
+    _stored(db_session, meter_row, [(_mins(10), 100.0, None)])
+    errs = _reject(db_session, meter_row, [_ri(_mins(5), kwh=150.0)])
+    assert errs == [{"index": 0,
+                     "error": "energy_kwh_total 150.0 is higher than the later stored value 100.0"}]
+
+
+def test_batched_out_of_order_interleaved_with_stored(db_session, meter_row):
+    _stored(db_session, meter_row, [(_mins(2), 20.0, None), (_mins(6), 60.0, None)])
+    items = [_ri(_mins(7), kwh=70.0), _ri(_mins(1), kwh=10.0), _ri(_mins(4), kwh=30.0),
+             _ri(_mins(5), kwh=10.0)]           # idx 3 is below the 30 before it (and below stored 20)
+    errs = _reject(db_session, meter_row, items)
+    assert [e["index"] for e in errs] == [3]
+    assert errs[0]["error"] == "energy_kwh_total 10.0 is lower than the earlier value 30.0"
+    # same batch with a valid ordering is accepted
+    ok = [_ri(_mins(7), kwh=70.0), _ri(_mins(1), kwh=10.0), _ri(_mins(4), kwh=30.0), _ri(_mins(5), kwh=50.0)]
+    assert store_readings(db_session, meter_row, ok, "api")["inserted"] == 4
+
+
+def test_batched_only_one_register_populated(db_session, meter_row):
+    _stored(db_session, meter_row, [(_mins(0), 100.0, 5.0)])
+    # kvarh only, ok; kwh absent so kwh=100 stored must not be compared
+    assert store_readings(db_session, meter_row, [_ri(_mins(3), kvarh=6.0)], "api")["inserted"] == 1
+    errs = _reject(db_session, meter_row, [_ri(_mins(4), kvarh=1.0), _ri(_mins(5), kwh=200.0)])
+    assert errs == [{"index": 0, "error": "kvarh_total 1.0 is lower than the earlier value 6.0"}]
+
+
+def test_batched_null_stored_register_values_are_ignored(db_session, meter_row):
+    # A stored reading with NULL kwh between must not act as a neighbour (nor as 0).
+    _stored(db_session, meter_row, [(_mins(0), 100.0, None), (_mins(5), None, 1.0), (_mins(10), 200.0, None)])
+    assert store_readings(db_session, meter_row, [_ri(_mins(6), kwh=150.0)], "api")["inserted"] == 1
+    errs = _reject(db_session, meter_row, [_ri(_mins(7), kwh=90.0)])
+    assert errs[0]["error"] == "energy_kwh_total 90.0 is lower than the earlier value 150.0"
+
+
+def test_batched_chunk_boundary(db_session, meter_row, monkeypatch):
+    monkeypatch.setattr(ingest_svc, "_CHUNK", 3)
+    # stored 25 at minute 3.5 sits between incoming rows that land in different chunks (3 | 4)
+    _stored(db_session, meter_row, [(_mins(3, 30), 25.0, None), (_mins(20), 1000.0, None)])
+    items = [_ri(_mins(i), kwh=float(i * 10)) for i in range(10)]
+    errs = _reject(db_session, meter_row, items)
+    assert errs == [{"index": 3, "error": "energy_kwh_total 30.0 is higher than the later stored value 25.0"}]
+    ok = [_ri(_mins(i), kwh=float(i * 5 if i < 4 else 30 + i)) for i in range(10)]   # 15 < 25 < 34
+    assert store_readings(db_session, meter_row, ok, "api")["inserted"] == 10
+
+
+def _count_statements(engine, fn):
+    n = []
+    def hook(conn, cur, stmt, params, ctx, many):
+        n.append(stmt)
+    event.listen(engine, "before_cursor_execute", hook)
+    try:
+        fn()
+    finally:
+        event.remove(engine, "before_cursor_execute", hook)
+    return len(n)
+
+
+def _history(db, meter):
+    # stored before, inside (offset by 30 s) and after the 2,000 minute batch span; value = minutes
+    rows = [(_mins(m), float(m), float(m)) for m in range(-600, -10, 30)]
+    rows += [(_mins(m, 30), m + 0.5, m + 0.5) for m in range(0, 2000, 97)]
+    rows += [(_mins(m), float(m), float(m)) for m in range(2100, 2700, 30)]
+    _stored(db, meter, rows)
+
+
+@pytest.mark.parametrize("n", [200, 2000])
+def test_register_validation_query_count_is_bounded(engine, db_session, meter_row, n):
+    _history(db_session, meter_row)
+    items = [_ri(_mins(i), kwh=float(i), kvarh=float(i)) for i in range(n)]
+    calls = _count_statements(engine, lambda: store_readings(db_session, meter_row, items, "api"))
+    # per-row lookups would be 4*n statements; batched stays a small constant per 500-1000 rows
+    assert calls < 30, calls
+
+
+def test_register_validation_query_count_does_not_grow_linearly(engine, db_session, meter_row):
+    _history(db_session, meter_row)
+    small = [_ri(_mins(i), kwh=float(i), kvarh=float(i)) for i in range(200)]
+    c_small = _count_statements(engine, lambda: store_readings(db_session, meter_row, small, "api"))
+    big = [_ri(_mins(i), kwh=float(i), kvarh=float(i)) for i in range(200, 2000)]
+    c_big = _count_statements(engine, lambda: store_readings(db_session, meter_row, big, "api"))
+    assert c_big <= c_small + 12, (c_small, c_big)
+
+
+# --- row limit -------------------------------------------------------------------------------
+def _csv(n, blank_every=0):
+    lines = ["ts,power_kw"]
+    for i in range(n):
+        lines.append(f"{(_mins(i)).isoformat()},1.0")
+        if blank_every and i % blank_every == 0:
+            lines.append("")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _upload(client, headers, mid, content):
+    return client.post(f"/api/v1/meters/{mid}/readings/csv", headers=headers,
+                       files={"file": ("r.csv", content, "text/csv")})
+
+
+def _count(db, mid):
+    db.expire_all()
+    return db.query(models.Reading).filter_by(meter_id=mid).count()
+
+
+def test_max_csv_rows_setting_default(monkeypatch):
+    from app.config import get_settings
+    monkeypatch.delenv("MAX_CSV_ROWS", raising=False)
+    assert get_settings().max_csv_rows == 50000
+    monkeypatch.setenv("MAX_CSV_ROWS", "7")
+    assert get_settings().max_csv_rows == 7
+
+
+def test_csv_exactly_limit_rows_ok_and_blank_lines_not_counted(client, world, meter_a, db_session, monkeypatch):
+    monkeypatch.setenv("MAX_CSV_ROWS", "20")
+    r = _upload(client, world.h_oa_a, meter_a[0]["id"], _csv(20, blank_every=2))
+    assert r.status_code == 200, r.text
+    assert r.json()["inserted"] == 20
+
+
+def test_csv_over_limit_returns_413_and_inserts_nothing(client, world, meter_a, db_session, monkeypatch):
+    monkeypatch.setenv("MAX_CSV_ROWS", "20")
+    r = _upload(client, world.h_oa_a, meter_a[0]["id"], _csv(21))
+    assert r.status_code == 413
+    assert "20" in r.json()["detail"] and "分批" in r.json()["detail"]
+    assert _count(db_session, meter_a[0]["id"]) == 0
+
+
+def test_parse_csv_stops_at_limit_without_parsing_rest(monkeypatch):
+    from app.services.csv_import import CsvTooManyRows, parse_csv
+    monkeypatch.setenv("MAX_CSV_ROWS", "5")
+    raw = _csv(6) + b"garbage,row,with,wrong,columns\n" * 1000
+    with pytest.raises(CsvTooManyRows):          # not CsvRowErrors: rows after the limit never parsed
+        parse_csv(raw)
+
+
+# --- timing sanity: 50,000-row import into a meter with history --------------------------------
+def test_import_50000_rows_with_history_is_fast(client, world, meter_a, db_session):
+    mid = meter_a[0]["id"]
+    meter = db_session.get(models.Meter, mid)
+    n = 50000
+    # history before / inside (30 s offset) / after the span; value == minutes since T0
+    hist = [(_mins(m), float(m), float(m)) for m in range(-60 * 24 * 90, 0, 60)]
+    hist += [(_mins(m, 30), m + 0.5, m + 0.5) for m in range(0, n, 60)]
+    hist += [(_mins(m), float(m), float(m)) for m in range(n + 60, n + 60 * 24 * 90, 60)]
+    _stored(db_session, meter, hist)
+    lines = ["ts,power_kw,energy_kwh_total,kvarh_total"] + [
+        f"{_mins(i).isoformat()},1.5,{i},{i}" for i in range(n)]
+    t = time.perf_counter()
+    r = _upload(client, world.h_oa_a, mid, ("\n".join(lines) + "\n").encode())
+    secs = time.perf_counter() - t
+    print(f"\nIMPORT_50000_SECONDS={secs:.2f}")
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["inserted"] == n
+    assert secs < 30

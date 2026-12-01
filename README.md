@@ -47,6 +47,7 @@ TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test pytest -
 | `INGEST_MAX_FUTURE_SKEW_S` | 讀數時間戳允許比現在晚幾秒 | `120` |
 | `MAX_GAP_MINUTES` | 相鄰讀數間隔超過此值不積分，視為缺資料 | `15` |
 | `MAX_CSV_BYTES` | CSV 上限 | `10485760`（10 MB） |
+| `MAX_CSV_ROWS` | CSV 資料列上限（空白行不計；超過回 413）。預設為經驗判斷值：約一個月的 1 分鐘資料，或一年以上的 15 分鐘資料 | `50000` |
 | `BCRYPT_ROUNDS` | bcrypt cost | `12` |
 | `POSTGRES_USER/PASSWORD/DB`, `WEB_PORT` | 僅 docker-compose 使用 | 見 `.env.example` |
 
@@ -81,7 +82,7 @@ Content-Type: application/json
 
 ### CSV 匯入
 
-`POST /api/v1/meters/{id}/readings/csv`（multipart 欄位 `file`，org_admin/admin，上限 10 MB，UTF-8）。標題列：
+`POST /api/v1/meters/{id}/readings/csv`（multipart 欄位 `file`，org_admin/admin，上限 10 MB 且最多 `MAX_CSV_ROWS`（預設 50000）列資料，超過回 413 並請分批匯入；UTF-8）。標題列：
 
 ```csv
 ts,power_kw,energy_kwh_total,kvarh_total
@@ -89,6 +90,8 @@ ts,power_kw,energy_kwh_total,kvarh_total
 ```
 
 只有前兩欄也可（`ts,power_kw`）。任何一列有誤即**整份不匯入**，回 422 與錯誤清單 `[{"row": 列號, "error": …}]`（最多 100 筆；列號 = 檔案行號，標題為第 1 行）。
+
+單一上傳在**一個交易**內完成驗證與寫入，期間持有該電表的寫入鎖（同電表的即時上傳會等待）；累計電能的前後比對以批次查詢完成（每 500 個時間點每個暫存器 2 次查詢），不是逐列查詢。
 
 ## 其他 API（皆在 `/api/v1`）
 

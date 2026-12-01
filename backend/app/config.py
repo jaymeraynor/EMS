@@ -17,6 +17,7 @@ class Settings:
     ingest_max_future_skew_s: int
     max_gap_minutes: float
     max_csv_bytes: int
+    max_csv_rows: int
     bcrypt_rounds: int
 
     @property
@@ -52,6 +53,8 @@ def get_settings() -> Settings:
         ingest_max_future_skew_s=int(e.get("INGEST_MAX_FUTURE_SKEW_S", "120")),
         max_gap_minutes=float(e.get("MAX_GAP_MINUTES", "15")),
         max_csv_bytes=int(e.get("MAX_CSV_BYTES", str(10 * 1024 * 1024))),
+        # Judgment value: ~1 month of 1-minute data or >1 year of 15-minute data per upload.
+        max_csv_rows=int(e.get("MAX_CSV_ROWS", "50000")),
         bcrypt_rounds=int(e.get("BCRYPT_ROUNDS", "12")),
     )
 

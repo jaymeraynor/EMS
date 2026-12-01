@@ -1,10 +1,11 @@
 """Validated, idempotent storage of readings (shared by the ingest API and CSV import)."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Sequence
 
-from sqlalchemy import insert, select
+from sqlalchemy import column, func, insert, select, values
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,7 @@ from app.schemas import ReadingIn
 
 REGISTERS = ("energy_kwh_total", "kvarh_total")
 _TOL = 1e-9
+_CHUNK = 500   # timestamps per lookup query (keeps bound parameters and statement size small)
 
 
 class IngestRejected(Exception):
@@ -27,6 +29,30 @@ def _utc(ts: datetime) -> datetime:
     return ts.astimezone(timezone.utc)
 
 
+def _neighbour_ts(db: Session, meter_id: int, col, times: list[datetime]) -> set[datetime]:
+    """Nearest stored (col IS NOT NULL) timestamp before and after each of ``times``: one query.
+
+    Correlated max/min subqueries on the partial index (meter_id, ts) WHERE col IS NOT NULL.
+    """
+    R = models.Reading
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite has no "VALUES ... AS v(t)"; json_each yields one row per element. Timestamps are
+        # stored as 'YYYY-MM-DD HH:MM:SS.ffffff' text, so pass them in exactly that form.
+        v = func.json_each(json.dumps([t.strftime("%Y-%m-%d %H:%M:%S.%f") for t in times])
+                           ).table_valued("value", name="v")
+        tcol = v.c.value
+    else:
+        v = values(column("t", models.UTCDateTime), name="v").data([(t,) for t in times])
+        tcol = v.c.t
+    prev_q = select(func.max(R.ts)).where(R.meter_id == meter_id, col.is_not(None), R.ts < tcol)
+    next_q = select(func.min(R.ts)).where(R.meter_id == meter_id, col.is_not(None), R.ts > tcol)
+    found: set[datetime] = set()
+    for prev_ts, next_ts in db.execute(select(prev_q.scalar_subquery(), next_q.scalar_subquery())
+                                       .select_from(v)):
+        found.update(t for t in (prev_ts, next_ts) if t is not None)
+    return found
+
+
 def _register_errors(db: Session, meter_id: int, fresh: list[tuple[int, ReadingIn]]) -> list[dict]:
     """Cumulative registers must not decrease along time (vs stored readings and inside the batch)."""
     if not fresh:
@@ -37,25 +63,18 @@ def _register_errors(db: Session, meter_id: int, fresh: list[tuple[int, ReadingI
         col = getattr(R, field)
         if not any(getattr(r, field) is not None for _, r in fresh):
             continue
-        base = select(R.ts, col).where(R.meter_id == meter_id, col.is_not(None))
         points: list[tuple[datetime, float, int | None]] = []   # (ts, value, item index or None)
-        # Only the stored readings adjacent (in time) to an incoming one can matter, so look up the
-        # nearest stored value on each side of every incoming point instead of loading the span.
-        seen_rows: set[datetime] = set()
-
-        def add(row):
-            if row[0] not in seen_rows:
-                seen_rows.add(row[0])
-                points.append((row[0], row[1], None))
-
-        for idx, r in fresh:
-            if getattr(r, field) is None:
-                continue
-            t = _utc(r.ts)
-            for row in db.execute(base.where(R.ts < t).order_by(R.ts.desc()).limit(1)):
-                add(row)
-            for row in db.execute(base.where(R.ts > t).order_by(R.ts).limit(1)):
-                add(row)
+        # Only the stored readings adjacent (in time) to an incoming one can matter. Find the nearest
+        # stored neighbour on each side of every incoming point in batches (2 queries per chunk).
+        times = sorted({_utc(r.ts) for _, r in fresh if getattr(r, field) is not None})
+        neighbours: set[datetime] = set()
+        for i in range(0, len(times), _CHUNK):
+            neighbours.update(_neighbour_ts(db, meter_id, col, times[i:i + _CHUNK]))
+        neighbour_list = sorted(neighbours)
+        for i in range(0, len(neighbour_list), _CHUNK):
+            for ts, val in db.execute(select(R.ts, col).where(
+                    R.meter_id == meter_id, col.is_not(None), R.ts.in_(neighbour_list[i:i + _CHUNK]))):
+                points.append((ts, val, None))
         for idx, r in fresh:
             v = getattr(r, field)
             if v is not None:

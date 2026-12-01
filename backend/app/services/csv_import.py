@@ -6,6 +6,7 @@ import io
 
 from pydantic import ValidationError
 
+from app.config import get_settings
 from app.schemas import ReadingIn
 
 REQUIRED = ("ts", "power_kw")
@@ -15,6 +16,12 @@ MAX_LISTED_ERRORS = 100
 
 class CsvFormatError(ValueError):
     """File-level problem (bad header, empty file...)."""
+
+
+class CsvTooManyRows(ValueError):
+    def __init__(self, limit: int):
+        super().__init__(f"CSV 超過 {limit} 列上限，請分批匯入")
+        self.limit = limit
 
 
 class CsvRowErrors(ValueError):
@@ -46,6 +53,8 @@ def parse_csv(raw: bytes) -> tuple[list[ReadingIn], list[int]]:
             or len(set(header)) != len(header):
         raise CsvFormatError("標題列必須是 ts,power_kw[,energy_kwh_total,kvarh_total]")
 
+    max_rows = get_settings().max_csv_rows
+    n_rows = 0
     items: list[ReadingIn] = []
     rows: list[int] = []
     errors: list[dict] = []
@@ -60,6 +69,9 @@ def parse_csv(raw: bytes) -> tuple[list[ReadingIn], list[int]]:
         line_no = reader.line_num
         if not row or all(not c.strip() for c in row):
             continue
+        n_rows += 1
+        if n_rows > max_rows:          # stop immediately; the rest is not parsed
+            raise CsvTooManyRows(max_rows)
         if len(row) != len(header):
             errors.append({"row": line_no, "error": f"欄位數 {len(row)} 與標題列 {len(header)} 不符"})
             continue

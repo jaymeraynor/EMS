@@ -1,15 +1,15 @@
 # 測試結果
 
-日期：2026-11-27　Python 3.12.16（code review R5 P1 修正後）
+日期：2026-12-02　Python 3.12.16（code review R5 全部處理後）
 
 ## PostgreSQL 17.12（TEST_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/ems_test）
 ```
-233 passed, 2 skipped
+247 passed, 2 skipped
 ```
 
 ## SQLite（未設定 TEST_DATABASE_URL）
 ```
-234 passed, 1 skipped
+248 passed, 1 skipped
 ```
 略過的 1 項是 `test_store_readings_waits_for_meter_row_lock`（需 Postgres 的列鎖，SQLite 的 `FOR UPDATE` 為 no-op）。
 
@@ -22,3 +22,7 @@ R3 新增測試：`backend/tests/test_review_r3.py`（8 個測試函式、11 個
 R4 新增測試：`backend/tests/test_review_r4.py`（19 個案例；修正前 16 個失敗，其餘為上限邊界與 9999 年已被未來時間檢查擋下的案例）。SQLite 略過 1 項（Postgres 列鎖測試）；Postgres 略過 2 項（SQLite 專屬的並行寫入與查詢計畫測試）。前端另以 node 腳本驗證不會 append(null)，並執行 `node --check`。
 
 R5 P1 新增測試：`backend/tests/test_review_r5.py`（兩段式夏／非夏參數化共 6 個案例；修正前 3 個失敗）。既有測試未修改。
+
+R5 P2（批次查詢暫存器＋CSV 列數上限）新增測試：`backend/tests/test_review_r5.py`（14 個案例；修正前 7 個失敗：分批邊界、查詢數上限 ×3、`MAX_CSV_ROWS` 設定、超過上限回 413、parse_csv 超過即停止；其餘為與舊行為一致的正確性回歸測試）。既有測試未修改。
+
+50,000 列（含兩個暫存器）匯入已有歷史資料的電表（`test_import_50000_rows_with_history_is_fast`，含 CSV 解析、驗證與寫入，經 API）實測：SQLite 2.92 秒；PostgreSQL 17 6.71 秒（nginx 逾時為 60 秒）。

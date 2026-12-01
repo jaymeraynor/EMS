@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app import models, schemas
 from app.config import get_settings
 from app.deps import DB, MeterOfKey, MeterOfUser, WritableMeter, WriterUser
-from app.services.csv_import import CsvFormatError, CsvRowErrors, parse_csv
+from app.services.csv_import import CsvFormatError, CsvRowErrors, CsvTooManyRows, parse_csv
 from app.services.ingest import IngestRejected, store_readings
 
 router = APIRouter(tags=["ingest"])
@@ -35,6 +35,8 @@ def import_csv(meter: WritableMeter, user: WriterUser, db: DB, file: Annotated[U
         items, rows = parse_csv(raw)
     except CsvFormatError as exc:
         raise HTTPException(422, str(exc)) from None
+    except CsvTooManyRows as exc:
+        raise HTTPException(413, str(exc)) from None
     except CsvRowErrors as exc:
         raise HTTPException(422, exc.errors) from None
     try:
