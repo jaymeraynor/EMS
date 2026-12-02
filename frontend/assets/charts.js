@@ -7,8 +7,8 @@
 const Charts = (() => {
   const NS = "http://www.w3.org/2000/svg";
   const C = {
-    blue: "#38bdf8", cyan: "#22d3ee", indigo: "#818cf8", green: "#34d399", amber: "#fbbf24",
-    red: "#f87171", violet: "#a78bfa", grid: "#24344d", axis: "#8fa3bf", text: "#e2e8f0", sim: "#f59e0b",
+    blue: "#3b82f6", cyan: "#22d3ee", indigo: "#818cf8", green: "#34d399", amber: "#fbbf24",
+    red: "#f87171", violet: "#a78bfa", grid: "#1e2d4d", axis: "#8496b6", text: "#eaf0fa", sim: "#f59e0b", gray: "#8496b6",
   };
   const num = (n, d = 1) => Number(n).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -81,22 +81,24 @@ const Charts = (() => {
     for (let i = 0; i <= 4; i++) {
       const gy = pad.t + ih - (ih * i) / 4;
       s.append(svg("line", { x1: pad.l, x2: w - pad.r, y1: gy, y2: gy, stroke: C.grid, "stroke-width": 1 }));
-      s.append(svg("text", { x: pad.l - 6, y: gy + 4, "text-anchor": "end", "font-size": 11, fill: C.axis }, num((yMax * i) / 4, yMax < 10 ? 1 : 0)));
+      s.append(svg("text", { x: pad.l - 6, y: gy + 4, "text-anchor": "end", "font-size": 12, fill: C.axis }, num((yMax * i) / 4, yMax < 10 ? 1 : 0)));
     }
-    if (unit) s.append(svg("text", { x: pad.l, y: 10, "font-size": 11, fill: C.axis }, unit));
+    if (unit) s.append(svg("text", { x: pad.l, y: 10, "font-size": 12, fill: C.axis }, unit));
     return { s, pad, iw, ih, y };
   }
 
   function thresholdLine(f, w, threshold, yMax) {
     if (!threshold || !(threshold.value > 0)) return;
     const y = f.y(threshold.value);
-    f.s.append(svg("line", { x1: f.pad.l, x2: w - f.pad.r, y1: y, y2: y, stroke: C.red, "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
-    f.s.append(svg("text", { x: w - f.pad.r - 2, y: Math.max(y - 4, 20), "text-anchor": "end", "font-size": 11, fill: C.red },
-      `${threshold.label} ${num(threshold.value, 0)}`));
+    // area above the contract line: faint red
+    if (y > f.pad.t) f.s.append(svg("rect", { x: f.pad.l, y: f.pad.t, width: f.iw, height: y - f.pad.t, fill: C.red, opacity: 0.07 }));
+    f.s.append(svg("line", { x1: f.pad.l, x2: w - f.pad.r, y1: y, y2: y, stroke: C.amber, "stroke-width": 1.6, "stroke-dasharray": "6 4" }));
+    f.s.append(svg("text", { x: f.pad.l + 6, y: Math.max(y - 5, f.pad.t + 10), "text-anchor": "start", "font-size": 12, "font-weight": 600, fill: C.amber },
+      threshold.text || `${threshold.label} ${num(threshold.value, 0)}`));
   }
 
   /** Line + area. points: [{label, y (number|null = no data), tip: [lines], tick (bool)}] */
-  function line(target, { points, unit, threshold, height = 260, color = C.blue, area = true, minMax = 0 }) {
+  function line(target, { points, unit, threshold, height = 260, color = C.blue, area = true, minMax = 0, peakText = null }) {
     if (!points.some((p) => p.y !== null && p.y !== undefined)) return empty(target, "尚無資料");
     mount(target, (w) => {
       const vals = points.map((p) => p.y).filter((v) => v !== null && v !== undefined);
@@ -107,7 +109,7 @@ const Charts = (() => {
       // x ticks (thin them out so labels never overlap)
       const ticks = points.map((p, i) => [p, i]).filter(([p]) => p.tick);
       const every = Math.max(1, Math.ceil(ticks.length / Math.max(2, Math.floor(f.iw / 56))));
-      ticks.forEach(([p, i], k) => { if (k % every === 0) f.s.append(svg("text", { x: x(i), y: height - 8, "text-anchor": "middle", "font-size": 11, fill: C.axis }, p.label)); });
+      ticks.forEach(([p, i], k) => { if (k % every === 0) f.s.append(svg("text", { x: x(i), y: height - 8, "text-anchor": "middle", "font-size": 12, fill: C.axis }, p.label)); });
       // continuous segments (gaps where y is null)
       const segs = []; let cur = [];
       points.forEach((p, i) => {
@@ -124,13 +126,25 @@ const Charts = (() => {
       for (const seg of segs) {
         const d = seg.map((i, k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${f.y(points[i].y).toFixed(1)}`).join("");
         if (area && seg.length > 1) f.s.append(svg("path", { d: `${d}L${x(seg[seg.length - 1]).toFixed(1)},${base}L${x(seg[0]).toFixed(1)},${base}Z`, fill: `url(#${defsId})` }));
-        if (seg.length > 1) f.s.append(svg("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }));
+        if (seg.length > 1) f.s.append(svg("path", { d, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linejoin": "round" }));
         else f.s.append(svg("circle", { cx: x(seg[0]), cy: f.y(points[seg[0]].y), r: 3, fill: color }));
       }
       thresholdLine(f, w, threshold, yMax);
+      // peak annotation: hollow cyan ring + label on the highest drawn point
+      if (peakText) {
+        let pi = -1;
+        points.forEach((p, i) => { if (p.y !== null && p.y !== undefined && (pi < 0 || p.y > points[pi].y)) pi = i; });
+        if (pi >= 0) {
+          const px = x(pi), py = f.y(points[pi].y), txt = peakText(points[pi]);
+          f.s.append(svg("circle", { cx: px, cy: py, r: 4.5, fill: C.bg || "#0a1120", stroke: C.cyan, "stroke-width": 2 }));
+          const half = txt.length * 6.5 + 4;
+          const tx = Math.min(w - f.pad.r - half, Math.max(f.pad.l + half, px));
+          f.s.append(svg("text", { x: tx, y: Math.max(py - 11, f.pad.t + 22), "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: C.cyan }, txt));
+        }
+      }
       // hover layer
       const cross = svg("line", { y1: f.pad.t, y2: base, stroke: C.axis, "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" });
-      const dot = svg("circle", { r: 4.5, fill: color, stroke: "#0b1220", "stroke-width": 2, visibility: "hidden" });
+      const dot = svg("circle", { r: 4.5, fill: color, stroke: "#0a1120", "stroke-width": 2, visibility: "hidden" });
       f.s.append(cross, dot);
       const hit = svg("rect", { x: f.pad.l, y: f.pad.t, width: f.iw, height: f.ih, fill: "transparent" });
       const move = (ev) => {
@@ -163,63 +177,63 @@ const Charts = (() => {
       bars.forEach((b, i) => {
         const cx = f.pad.l + slot * i + slot / 2, y = f.y(b.value), base = f.pad.t + f.ih;
         const r = svg("rect", { x: cx - bw / 2, y, width: bw, height: Math.max(0, base - y), rx: Math.min(3, bw / 2),
-          fill: b.muted ? "#475569" : (b.color || color), opacity: b.muted ? 0.8 : 1, class: "bar" });
+          fill: b.muted ? "#3d4f70" : (b.color || color), opacity: b.muted ? 0.8 : 1, class: "bar" });
         const tipLines = b.tip || [b.label, num(b.value)];
         r.addEventListener("pointermove", (ev) => showTip(ev, tipLines));
         r.addEventListener("pointerdown", (ev) => showTip(ev, tipLines));
         r.addEventListener("pointerleave", hideTip);
         f.s.append(r);
-        if (b.tick && i % every === 0) f.s.append(svg("text", { x: cx, y: height - 8, "text-anchor": "middle", "font-size": 11, fill: C.axis }, b.label));
+        if (b.tick && i % every === 0) f.s.append(svg("text", { x: cx, y: height - 8, "text-anchor": "middle", "font-size": 12, fill: C.axis }, b.label));
       });
       thresholdLine(f, w, threshold, yMax);
       return f.s;
     });
   }
 
-  /** Donut with legend. slices: [{label, value, color}] ; formatValue(v) -> string */
+  /** Donut with legend (stroke-dasharray ring, circumference 100 => values are percentages). slices: [{label, value, color}] */
   function donut(target, { slices, centerTop, centerBottom, formatValue = (v) => num(v) }) {
     const total = slices.reduce((a, s) => a + s.value, 0);
     if (!(total > 0)) return empty(target, "尚無資料");
     clear(target);
     if (target._ro) { target._ro.disconnect(); target._ro = null; }
-    const size = 190, cx = size / 2, cy = size / 2, r = 70, sw = 26;
-    const s = svg("svg", { class: "donut", viewBox: `0 0 ${size} ${size}`, width: size, height: size, role: "img" });
     const live = slices.filter((x) => x.value > 0);
-    const polar = (a) => [cx + r * Math.cos(a - Math.PI / 2), cy + r * Math.sin(a - Math.PI / 2)];
+    const s = svg("svg", { class: "donut", viewBox: "0 0 42 42", width: 176, height: 176, role: "img",
+      "aria-label": "占比環圈圖：" + live.map((x) => `${x.label} ${num((x.value / total) * 100, 1)}%`).join("、") });
+    const R = 15.9155;
+    s.append(svg("circle", { cx: 21, cy: 21, r: R, fill: "none", stroke: "#0a1326", "stroke-width": 3.6 }));
     let acc = 0;
     live.forEach((sl) => {
-      const frac = sl.value / total, a0 = acc * 2 * Math.PI, a1 = (acc + frac) * 2 * Math.PI;
-      acc += frac;
-      let node;
-      if (frac > 0.9999) node = svg("circle", { cx, cy, r, fill: "none", stroke: sl.color, "stroke-width": sw });
-      else {
-        const [x0, y0] = polar(a0), [x1, y1] = polar(a1);
-        node = svg("path", { d: `M${x0.toFixed(2)},${y0.toFixed(2)}A${r},${r} 0 ${frac > 0.5 ? 1 : 0} 1 ${x1.toFixed(2)},${y1.toFixed(2)}`,
-          fill: "none", stroke: sl.color, "stroke-width": sw });
-      }
-      node.setAttribute("class", "slice");
-      const lines = [sl.label, `${formatValue(sl.value)}（${num(frac * 100, 1)}%）`];
+      const pctv = (sl.value / total) * 100;
+      const len = live.length > 1 ? Math.max(pctv - 0.8, 0.2) : 100;
+      const node = svg("circle", { cx: 21, cy: 21, r: R, fill: "none", stroke: sl.color, "stroke-width": 3.6,
+        "stroke-dasharray": `${len.toFixed(2)} ${(100 - len).toFixed(2)}`, "stroke-dashoffset": (25 - acc + (live.length > 1 ? -0.4 : 0)).toFixed(2), class: "slice" });
+      acc += pctv;
+      const lines = [sl.label, `${formatValue(sl.value)}（${num(pctv, 1)}%）`];
       node.addEventListener("pointermove", (ev) => showTip(ev, lines));
       node.addEventListener("pointerdown", (ev) => showTip(ev, lines));
       node.addEventListener("pointerleave", hideTip);
       s.append(node);
     });
-    if (centerTop) s.append(svg("text", { x: cx, y: cy - 2, "text-anchor": "middle", "font-size": 20, "font-weight": 700, fill: C.text }, centerTop));
-    if (centerBottom) s.append(svg("text", { x: cx, y: cy + 16, "text-anchor": "middle", "font-size": 11, fill: C.axis }, centerBottom));
+    if (centerTop) {
+      const fs = centerTop.length > 8 ? 3.9 : centerTop.length > 6 ? 4.8 : 6;
+      s.append(svg("text", { x: 21, y: 21.6, "text-anchor": "middle", "font-size": fs, "font-weight": 700, "font-family": "JetBrains Mono, Consolas, monospace", fill: C.text }, centerTop));
+    }
+    if (centerBottom) s.append(svg("text", { x: 21, y: 26.6, "text-anchor": "middle", "font-size": 2.9, fill: C.axis }, centerBottom));
     const wrap = h("div", "donut-wrap");
     const legend = h("ul", "legend");
     for (const sl of slices) {
       const li = h("li");
       const dot = h("span", "dot"); dot.style.background = sl.color;
-      li.append(dot, h("span", "lg-name", sl.label), h("span", "lg-val", formatValue(sl.value)),
-        h("span", "lg-pct", num((sl.value / total) * 100, 1) + "%"));
+      li.append(dot, h("span", "lg-name", sl.label), h("span", "lg-pct", num((sl.value / total) * 100, 0) + "%"), h("span", "lg-val", formatValue(sl.value)));
       legend.append(li);
     }
     wrap.append(s, legend);
     target.append(wrap);
   }
 
-  /** Horizontal bars (DOM). items: [{label, valueText, ratio 0..1, tone: "blue|green|amber|red|sim", sub, badge}] */
+  const SERIES = [C.blue, C.cyan, C.indigo, C.green, C.amber, C.gray];
+
+  /** Horizontal bars (DOM). items: [{label, valueText, pctText, ratio 0..1, tone, color, sub, badge}] */
   function hbars(target, items, emptyMsg = "尚無資料") {
     clear(target);
     if (target._ro) { target._ro.disconnect(); target._ro = null; }
@@ -230,10 +244,14 @@ const Charts = (() => {
       const head = h("div", "hb-head");
       const name = h("span", "hb-name", it.label);
       if (it.badge) name.append(" ", h("span", "badge", it.badge));
-      head.append(name, h("span", "hb-val", it.valueText));
+      const val = h("span", "hb-val");
+      if (it.pctText) val.append(h("b", "hb-pct", it.pctText));
+      val.append(it.valueText);
+      head.append(name, val);
       const track = h("div", "track");
       const fill = h("div", "fill tone-" + (it.tone || "blue"));
       fill.style.width = Math.max(0, Math.min(1, it.ratio || 0)) * 100 + "%";
+      if (it.color) fill.style.background = it.color;
       track.append(fill);
       li.append(head, track);
       if (it.sub) li.append(h("div", "hb-sub", it.sub));
@@ -242,11 +260,44 @@ const Charts = (() => {
     target.append(list);
   }
 
-  /** Fill a .track > .fill element with a ratio and a state colour. */
-  function setBar(fillEl, ratio, tone) {
-    fillEl.style.width = Math.max(0, Math.min(1, ratio || 0)) * 100 + "%";
-    fillEl.className = "fill tone-" + tone;
+  /** Contract-usage bars with an 85% warning marker. items: [{label, valueText, ratio (may exceed 1), sub}] */
+  function usage(target, items, emptyMsg = "尚無資料") {
+    clear(target);
+    if (target._ro) { target._ro.disconnect(); target._ro = null; }
+    if (!items.length) return empty(target, emptyMsg);
+    const list = h("ul", "hbars usage");
+    for (const it of items) {
+      const r = it.ratio || 0, tone = r >= 1 ? "bad" : r >= 0.85 ? "warn" : "blue";
+      const li = h("li");
+      const head = h("div", "hb-head");
+      const pc = h("span", "hb-pct" + (r >= 1 ? " bad" : r >= 0.85 ? " warn" : ""), num(r * 100, 1) + "%");
+      head.append(h("span", "hb-name", it.label), pc);
+      const track = h("div", "track");
+      const fill = h("div", "fill tone-" + tone);
+      fill.style.width = Math.max(0, Math.min(1, r)) * 100 + "%";
+      const mark = h("span", "mark"); mark.style.left = "85%";
+      track.append(fill, mark);
+      li.append(head, track);
+      if (it.sub) li.append(h("div", "hb-sub", it.sub));
+      list.append(li);
+    }
+    const note = h("div", "legend-note"); note.append(h("i"), "85% 預警線");
+    target.append(list, note);
   }
 
-  return { C, num, line, bar, donut, hbars, setBar, empty };
+  /** Tiny sparkline. values: numbers or null (null = gap, never interpolated). Draws nothing if < 2 points. */
+  function spark(target, values, color = C.blue) {
+    clear(target);
+    const idx = values.map((v, i) => [v, i]).filter(([v]) => v !== null && v !== undefined);
+    if (idx.length < 2) return;
+    const lo = Math.min(...idx.map(([v]) => v)), hi = Math.max(...idx.map(([v]) => v)), n = values.length;
+    const X = (i) => (n === 1 ? 0 : (120 * i) / (n - 1)), Y = (v) => (hi === lo ? 17 : 31 - ((v - lo) / (hi - lo)) * 26);
+    const s = svg("svg", { viewBox: "0 0 120 34", preserveAspectRatio: "none", role: "img", "aria-label": "近期趨勢" });
+    let d = "", prev = -2;
+    for (const [v, i] of idx) { d += `${i === prev + 1 ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; prev = i; }
+    s.append(svg("path", { d, fill: "none", stroke: color, "stroke-width": 1.8, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+    target.append(s);
+  }
+
+  return { C, num, line, bar, donut, hbars, usage, spark, empty, SERIES };
 })();

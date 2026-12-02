@@ -9,51 +9,57 @@
   <script src="assets/app.js" defer></script>
 </head>
 <body data-page="dashboard">
-  <header class="top">
-    <div class="brand"><span class="mark">EG</span><span>EliteGets<small>EMS 能源管理</small></span></div>
-    <nav>
-      <a href="dashboard.html" class="active" aria-current="page">儀表板</a>
-      <a href="bill-carbon.html">電費與碳排</a>
+<div class="app">
+  <aside class="side"><div class="side-in">
+    <div class="brand"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg></span><div>EliteGets EMS<small>能源管理平台</small></div></div>
+    <nav class="nav" aria-label="主選單">
+      <a href="dashboard.html" class="on" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>儀表板</span></a>
+      <a href="bill-carbon.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span>電費與碳排</span></a>
+      <span class="soon" aria-disabled="true" title="即將推出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-4M7 16h10"/></svg><span>電表管理</span><em>即將推出</em></span>
+      <span class="soon" aria-disabled="true" title="即將推出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.1"/></svg><span>警示中心</span><em>即將推出</em></span>
+      <span class="soon" aria-disabled="true" title="即將推出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>報表</span><em>即將推出</em></span>
+      <span class="soon" aria-disabled="true" title="即將推出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>設定</span><em>即將推出</em></span>
     </nav>
-    <span class="spacer"></span>
-    <span class="who" id="who"></span>
-    <button id="logout" type="button">登出</button>
-  </header>
-  <main>
-    <section class="card toolbar">
-      <label>案場 <select id="site"></select></label>
-      <label>電表 <select id="meter"></select></label>
-      <div><span id="demo-badge"></span></div>
-      <span class="muted" id="today-date"></span>
-      <p id="err" class="err" role="alert"></p>
-    </section>
+    <div class="side-foot"><span class="who" id="who"></span><button id="logout" type="button" class="ghost">登出</button></div>
+  </div></aside>
+  <div class="content">
+    <header class="page-head">
+      <div><h1>能源儀表板</h1><div class="sub"><span id="today-date"></span><span id="demo-badge"></span></div></div>
+      <div class="tools">
+        <label class="sel"><span>案場</span><select id="site"></select></label>
+        <label class="sel"><span>電表</span><select id="meter"></select></label>
+      </div>
+    </header>
+    <p id="err" class="err" role="alert"></p>
+    <main>
 
     <section class="kpis" aria-label="關鍵指標">
-      <div class="kpi" id="k-today"><div class="k-label">今日用電</div><div class="k-value" id="today-kwh">—</div><div class="k-sub" id="today-coverage"></div></div>
-      <div class="kpi" id="k-month"><div class="k-label">本月累計用電</div><div class="k-value" id="month-kwh">—</div><div class="k-sub" id="month-sub"></div></div>
-      <div class="kpi" id="k-current"><div class="k-label">目前需量（最近完整 15 分鐘）</div><div class="k-value" id="cur-demand">—</div><div class="k-sub" id="cur-sub"></div><div class="track"><div class="fill" id="cur-bar"></div></div></div>
-      <div class="kpi" id="k-peak"><div class="k-label">今日最高需量 / 契約容量</div><div class="k-value" id="max-demand">—</div><div class="k-sub" id="peak-sub"></div><div class="track"><div class="fill" id="peak-bar"></div></div><div class="k-sub" id="incomplete"></div></div>
-      <div class="kpi" id="k-pf"><div class="k-label">本月平均功率因數</div><div class="k-value" id="pf">—</div><div class="k-sub" id="pf-sub"></div></div>
-      <div class="kpi" id="k-bill"><div class="k-label">本月預估電費（含稅）</div><div class="k-value" id="bill-total">—</div><div class="k-sub" id="bill-sub"></div></div>
-      <div class="kpi" id="k-carbon"><div class="k-label">本年度範疇二碳排</div><div class="k-value" id="carbon">—</div><div class="k-sub" id="carbon-sub"></div></div>
-      <div class="kpi" id="k-forecast"><div class="k-label">用電預測</div><div class="k-value" id="forecast">預測：未啟用</div><div class="k-sub">預測模型尚未建置。</div></div>
+      <div class="kpi" id="k-today"><div class="k-label">今日用電</div><div class="k-value num">—</div><div class="spark" id="sp-today"></div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-current"><div class="k-label">目前需量（最近完整 15 分鐘）</div><div class="k-value num">—</div><div class="spark" id="sp-current"></div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-month"><div class="k-label">本月累計用電</div><div class="k-value num">—</div><div class="spark" id="sp-month"></div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-peak"><div class="k-label">今日最高需量</div><div class="k-value num">—</div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-bill"><div class="k-label">本月預估電費（含稅）</div><div class="k-value num">—</div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-carbon"><div class="k-label">本年度範疇二碳排</div><div class="k-value num">—</div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi" id="k-pf"><div class="k-label">本月平均功率因數</div><div class="k-value num">—</div><div class="k-foot"><span class="pill" hidden></span><span class="k-sub"></span></div></div>
+      <div class="kpi is-empty" id="k-forecast"><div class="k-label">用電預測</div><div class="k-value k-text">未啟用</div><div class="k-foot"><span class="k-sub">預測模型尚未建置。</span></div></div>
     </section>
 
     <div class="grid-main">
       <section class="card">
         <div class="card-head">
-          <h2>今日需量曲線 <span class="sub" id="demand-sub"></span></h2>
+          <h2>今日需量 vs 契約容量 <span class="sub" id="demand-sub"></span></h2>
           <div class="seg" id="res" role="group" aria-label="時間解析度">
             <button type="button" data-res="15" aria-pressed="true">15 分鐘</button>
             <button type="button" data-res="60" aria-pressed="false">每小時</button>
           </div>
         </div>
         <div class="chart-box" id="demand-chart"></div>
-        <p class="muted">資料不完整的區間不繪線（不補值、不估算）；紅色虛線為經常契約容量。</p>
+        <p class="muted">資料不完整的區間不繪線（不補值、不估算）；黃色虛線為經常契約容量。</p>
       </section>
       <section class="card">
-        <div class="card-head"><h2>告警與提醒</h2></div>
-        <ul class="alerts" id="alerts"></ul>
+        <div class="card-head"><h2>契約容量使用率</h2></div>
+        <div class="chart-box" id="usage-bars"></div>
+        <p class="muted" id="incomplete"></p>
       </section>
     </div>
 
@@ -67,24 +73,37 @@
         <div class="chart-box" id="meters-bars"></div>
       </section>
       <section class="card">
+        <div class="card-head"><h2>告警與提醒</h2></div>
+        <ul class="alerts" id="alerts"></ul>
+      </section>
+    </div>
+
+    <div class="grid-main">
+      <section class="card">
+        <div class="card-head">
+          <h2>每日用電</h2>
+          <div class="seg" id="days" role="group" aria-label="期間">
+            <button type="button" data-days="7" aria-pressed="true">近 7 天</button>
+            <button type="button" data-days="30" aria-pressed="false">近 30 天</button>
+          </div>
+        </div>
+        <div class="chart-box" id="daily-chart"></div>
+        <div class="table-wrap table-scroll">
+          <table><thead><tr><th>日期</th><th>kWh</th><th>資料覆蓋率</th></tr></thead><tbody id="daily-body"></tbody></table>
+        </div>
+      </section>
+      <section class="card">
         <div class="card-head"><h2>今日各案場用電占比</h2></div>
         <div class="chart-box" id="sites-bars"></div>
       </section>
     </div>
 
     <section class="card">
-      <div class="card-head">
-        <h2>每日用電</h2>
-        <div class="seg" id="days" role="group" aria-label="期間">
-          <button type="button" data-days="7" aria-pressed="true">近 7 天</button>
-          <button type="button" data-days="30" aria-pressed="false">近 30 天</button>
-        </div>
-      </div>
-      <div class="chart-box" id="daily-chart"></div>
-      <div class="table-wrap table-scroll">
-        <table><thead><tr><th>日期</th><th>kWh</th><th>資料覆蓋率</th></tr></thead><tbody id="daily-body"></tbody></table>
-      </div>
+      <div class="card-head"><h2>電表明細</h2><span class="sub">今日 · 同案場</span></div>
+      <div class="table-wrap" id="meter-table"></div>
     </section>
-  </main>
+    </main>
+  </div>
+</div>
 </body>
 </html>
