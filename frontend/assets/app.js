@@ -24,13 +24,6 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-function svgEl(tag, attrs = {}, text) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
 const fmt = (n, d = 1) => Number(n).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d });
 const pct = (x) => (x * 100).toFixed(1) + "%";
@@ -41,6 +34,12 @@ function taipeiToday() {
     timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
   }).formatToParts(new Date()).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}`;
+}
+function taipeiBlockIndex() {
+  // 15-minute block currently in progress today (0..95), Asia/Taipei.
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return Math.floor((Number(p.hour) * 60 + Number(p.minute)) / 15);
 }
 function addDays(iso, n) {
   const d = new Date(iso + "T00:00:00Z");
@@ -113,29 +112,47 @@ function notes(items, cls) {
   return items && items.length ? el("ul", { class: "notes " + (cls || "") }, items.map((t) => el("li", {}, t))) : null;
 }
 
-// ---------- charts (inline SVG) ----------
-function barChart(target, bars, { unit, height = 220, yMax } = {}) {
-  /* bars: [{label, value, muted, title}] */
-  const W = 900, H = height, pad = { l: 48, r: 10, t: 24, b: 28 };
-  const svg = svgEl("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img" });
-  const max = yMax || Math.max(1, ...bars.map((b) => b.value)) * 1.1;
-  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
-  for (let i = 0; i <= 4; i++) {
-    const y = pad.t + ih - (ih * i) / 4;
-    svg.append(svgEl("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: "#e3e8ee" }));
-    svg.append(svgEl("text", { x: pad.l - 6, y: y + 4, "text-anchor": "end", "font-size": 11, fill: "#5b6776" }, fmt((max * i) / 4, 0)));
-  }
-  svg.append(svgEl("text", { x: 4, y: 12, "font-size": 11, fill: "#5b6776" }, unit || ""));
-  const bw = iw / Math.max(bars.length, 1);
-  bars.forEach((b, i) => {
-    const h = (ih * b.value) / max;
-    const r = svgEl("rect", { x: pad.l + i * bw + 1, y: pad.t + ih - h, width: Math.max(bw - 2, 1), height: Math.max(h, 0), fill: b.muted ? "#b8c2cc" : "#0b6e4f" });
-    r.append(svgEl("title", {}, b.title || `${b.label}: ${fmt(b.value)}`));
-    svg.append(r);
-    if (b.tick) svg.append(svgEl("text", { x: pad.l + i * bw, y: H - 10, "font-size": 11, fill: "#5b6776" }, b.label));
-  });
-  clear(target).append(svg);
+// ---------- shared UI helpers ----------
+const num = (n, d = 1) => (n === null || n === undefined || Number.isNaN(Number(n)) ? "—" : fmt(n, d));
+const hhmm = (iso) => iso.slice(11, 16);
+const PERIOD = { peak: "尖峰", semi_peak: "半尖峰", sat_semi_peak: "週六半尖峰", off_peak: "離峰" };
+const PERIOD_COLOR = { peak: "#f87171", semi_peak: "#fbbf24", sat_semi_peak: "#a78bfa", off_peak: "#38bdf8" };
+const CONTRACT_KEY = { peak: "contract_regular_kw", semi_peak: "contract_semi_peak_kw",
+  sat_semi_peak: "contract_sat_semi_peak_kw", off_peak: "contract_off_peak_kw" };
+
+/** Run a promise and never throw: {ok, value} | {ok:false, error}. */
+const settle = (p) => p.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
+
+function setKpi(id, value, sub, tone) {
+  const card = $("#" + id);
+  const empty = value === null || value === undefined;
+  card.classList.toggle("is-empty", empty);
+  for (const t of ["ok", "warn", "bad"]) card.classList.remove("tone-" + t);
+  if (tone) card.classList.add("tone-" + tone);
+  const v = $(".k-value", card);
+  clear(v);
+  if (empty) v.textContent = "—";
+  else if (Array.isArray(value)) v.append(value[0], el("small", {}, value[1]));
+  else v.textContent = value;
+  const s = $(".k-sub", card);
+  if (s) s.textContent = sub || "";
 }
+
+function kpiCard(label, value, unit, sub, tone) {
+  const card = el("div", { class: "kpi" + (value === null ? " is-empty" : "") + (tone ? " tone-" + tone : "") },
+    el("div", { class: "k-label" }, label),
+    el("div", { class: "k-value" }, value === null ? "—" : value, unit && value !== null ? el("small", {}, unit) : null),
+    el("div", { class: "k-sub" }, sub || ""));
+  return card;
+}
+
+function showWho() {
+  const who = $("#who");
+  if (!who) return;
+  api("/auth/me").then((u) => { who.textContent = u.email; }).catch(() => {});
+}
+
+function demoBadge(isDemo) { return isDemo ? el("span", { class: "badge" }, "模擬資料") : null; }
 
 // ---------- pages ----------
 function loginPage() {
@@ -155,81 +172,244 @@ function loginPage() {
 
 async function dashboardPage() {
   if (!requireLogin()) return;
-  const siteSel = $("#site"), meterSel = $("#meter"), days = $("#days");
-  const state = { range: 7, gen: 0 };
-  function clearAll() {
-    for (const id of ["#today-kwh", "#today-coverage", "#max-demand", "#incomplete", "#today-date",
-                      "#demand-chart", "#daily-chart", "#daily-body"]) clear($(id));
+  showWho();
+  const siteSel = $("#site"), meterSel = $("#meter");
+  const state = { range: 7, res: 15, gen: 0, dem: null, meter: null, sitesGen: 0 };
+
+  const KPI_IDS = ["k-today", "k-month", "k-current", "k-peak", "k-pf", "k-bill", "k-carbon"];
+  function resetKpis() {
+    setKpi("k-today", null); setKpi("k-month", null); setKpi("k-current", null); setKpi("k-peak", null);
+    setKpi("k-pf", null); setKpi("k-bill", null); setKpi("k-carbon", null);
+    for (const id of ["cur-bar", "peak-bar"]) Charts.setBar($("#" + id), 0, "blue");
+    for (const id of ["incomplete"]) $("#" + id).textContent = "";
   }
+
+  function drawDemand() {
+    const dem = state.dem, m = state.meter;
+    if (!dem) return;
+    const contract = m && m.contract_regular_kw > 0 ? { value: m.contract_regular_kw, label: "經常契約" } : null;
+    let points;
+    if (state.res === 15) {
+      points = dem.blocks.map((b, i) => ({
+        label: String(Math.floor(i / 4)).padStart(2, "0") + ":" + String((i % 4) * 15).padStart(2, "0"),
+        y: b.complete ? b.demand_kw : null, tick: i % 8 === 0,
+        tip: [hhmm(b.start) + "（15 分鐘）", b.complete ? `需量 ${num(b.demand_kw)} kW` : "資料不完整，不繪值", `用電 ${num(b.kwh, 2)} kWh`],
+      }));
+    } else {
+      points = [];
+      for (let hr = 0; hr < 24; hr++) {
+        const bl = dem.blocks.slice(hr * 4, hr * 4 + 4);
+        const ok = bl.length === 4 && bl.every((b) => b.complete);
+        const kwh = bl.reduce((a, b) => a + b.kwh, 0);
+        points.push({
+          label: String(hr).padStart(2, "0") + ":00", y: ok ? kwh : null, tick: hr % 3 === 0,
+          tip: [String(hr).padStart(2, "0") + ":00–" + String(hr + 1).padStart(2, "0") + ":00（每小時）",
+            ok ? `平均需量 ${num(kwh)} kW（${num(kwh, 2)} kWh）` : "該小時資料不完整，不繪值"],
+        });
+      }
+    }
+    Charts.line($("#demand-chart"), { points, unit: "kW", threshold: contract, minMax: 0 });
+  }
+
+  function alertsList(items) {
+    const ul = clear($("#alerts"));
+    if (!items.length) items = [{ tone: "ok", title: "目前沒有告警", text: "依現有資料未偵測到超約或資料品質問題。" }];
+    for (const a of items) ul.append(el("li", { class: a.tone }, el("div", {}, el("div", { class: "a-title" }, a.title), a.text ? el("div", { class: "a-text" }, a.text) : null)));
+  }
+
+  function renderTou(bill) {
+    const target = $("#tou-chart");
+    if (!bill.ok) { $("#tou-sub").textContent = ""; Charts.empty(target, "無法取得時段資料：" + bill.error.message); return; }
+    const b = bill.value;
+    $("#tou-sub").textContent = b.month + "（" + num(b.total_kwh, 0) + " kWh）";
+    Charts.donut(target, {
+      slices: Object.keys(PERIOD).filter((p) => b.kwh_by_period[p] > 0).map((p) => ({ label: PERIOD[p], value: b.kwh_by_period[p], color: PERIOD_COLOR[p] })),
+      formatValue: (v) => num(v, 0) + " kWh", centerTop: num(b.total_kwh, 0), centerBottom: "kWh",
+    });
+  }
+
+  function groupItems(list, valueKey, tone) {
+    const total = list.reduce((a, x) => a + x.kwh, 0);
+    return list.map((x) => ({
+      label: x.name, valueText: `${num(x.kwh)} kWh　${total > 0 ? num((x.kwh / total) * 100) + "%" : "—"}`,
+      ratio: total > 0 ? x.kwh / total : 0, tone,
+    }));
+  }
+  function renderGroups(target, real, sim, emptyMsg) {
+    // Real and simulated data are never mixed into one share calculation.
+    if (!real.length && !sim.length) { Charts.empty(target, emptyMsg); return; }
+    clear(target);
+    if (real.length) { target.append(el("div", { class: "group-title" }, "實際資料"), el("div", {})); Charts.hbars(target.lastChild, groupItems(real, "kwh", "blue")); }
+    if (sim.length) { target.append(el("div", { class: "group-title sim" }, "模擬資料（不計入實際合計）"), el("div", {})); Charts.hbars(target.lastChild, groupItems(sim, "kwh", "sim")); }
+  }
+
+  async function renderSites(today, gen) {
+    // One summary per visible site (bounded); real and simulated totals are separate fields.
+    const sites = [...siteSel.options].slice(0, 20).map((o) => ({ id: o.value, name: o.textContent }));
+    const res = await Promise.all(sites.map((s) => settle(api(`/sites/${encodeURIComponent(s.id)}/summary?date=${today}`))));
+    if (gen !== state.gen) return null;
+    const real = [], sim = [];
+    res.forEach((r, i) => {
+      if (!r.ok) return;
+      if (r.value.kwh > 0) real.push({ name: sites[i].name, kwh: r.value.kwh });
+      if (r.value.simulated_kwh > 0) sim.push({ name: sites[i].name, kwh: r.value.simulated_kwh });
+    });
+    renderGroups($("#sites-bars"), real, sim, "今日尚無各案場用電資料");
+    return res;
+  }
+
   async function refresh() {
-    // Only the latest request may render: a slower response for a previous meter/range is dropped.
+    // Only the latest request may render: a slower response for a previous meter is dropped.
     const gen = ++state.gen;
     const m = selectedMeter(meterSel);
-    const badge = $("#demo-badge");
-    clear(badge);
-    clearAll();
+    clear($("#demo-badge"));
+    resetKpis();
+    for (const id of ["#today-coverage", "#month-sub", "#cur-sub", "#peak-sub", "#pf-sub", "#bill-sub", "#carbon-sub", "#demand-sub", "#meters-sub", "#today-date"]) $(id).textContent = "";
+    for (const id of ["#demand-chart", "#tou-chart", "#meters-bars", "#sites-bars", "#daily-chart", "#daily-body", "#alerts"]) clear($(id));
     $("#err").textContent = "";
+    state.dem = null; state.meter = m || null;
     if (!m) return;
-    if (m.is_demo) badge.append(el("span", { class: "badge" }, "模擬資料"));
-    const today = taipeiToday();
+    if (m.is_demo) $("#demo-badge").append(demoBadge(true));
+    const today = taipeiToday(), monthStart = today.slice(0, 8) + "01", month = today.slice(0, 7), year = today.slice(0, 4);
     $("#today-date").textContent = today + "（Asia/Taipei）";
+    const mid = encodeURIComponent(m.id);
+    // Core calls must succeed; bill / carbon / site summaries degrade to empty states on their own.
+    const core = Promise.all([
+      api(`/meters/${mid}/daily?start=${today}&end=${today}`),
+      api(`/meters/${mid}/demand?date=${today}`),
+      api(`/meters/${mid}/daily?start=${addDays(today, -(state.range - 1))}&end=${today}`),
+      api(`/meters/${mid}/daily?start=${monthStart}&end=${today}`),
+    ]);
+    const bill = settle(api(`/meters/${mid}/bill?month=${month}`));
+    const carbon = settle(api(`/meters/${mid}/scope2?year=${year}`));
+    const sitesDone = renderSites(today, gen);
     try {
-      const [dayRes, dem, hist] = await Promise.all([
-        api(`/meters/${m.id}/daily?start=${today}&end=${today}`),
-        api(`/meters/${m.id}/demand?date=${today}`),
-        api(`/meters/${m.id}/daily?start=${addDays(today, -(state.range - 1))}&end=${today}`),
-      ]);
+      const [dayRes, dem, hist, mtd] = await core;
       if (gen !== state.gen) return;
-      $("#today-kwh").textContent = fmt(dayRes[0].kwh) + " kWh";
-      $("#today-coverage").textContent = "資料覆蓋率 " + pct(dayRes[0].coverage);
-      $("#max-demand").textContent = fmt(dem.max_demand_kw) + " kW";
+      const contract = m.contract_regular_kw > 0 ? m.contract_regular_kw : 0;
+
+      setKpi("k-today", [num(dayRes[0].kwh), "kWh"], "資料覆蓋率 " + pct(dayRes[0].coverage));
+      const mk = mtd.reduce((a, d) => a + d.kwh, 0), mcov = mtd.length ? mtd.reduce((a, d) => a + d.coverage, 0) / mtd.length : 0;
+      setKpi("k-month", [num(mk), "kWh"], `${month} 月累計　平均覆蓋率 ${pct(mcov)}`);
+
+      const done = dem.blocks.filter((b) => b.complete);
+      const last = done.length ? done[done.length - 1] : null;
+      if (last) {
+        const r = contract ? last.demand_kw / contract : 0;
+        setKpi("k-current", [num(last.demand_kw), "kW"], hhmm(last.start) + " 起 15 分鐘" + (contract ? `　占契約 ${num(r * 100)}%` : "　未設定契約容量"));
+        Charts.setBar($("#cur-bar"), r, r >= 1 ? "bad" : r >= 0.9 ? "warn" : "blue");
+      }
+      const pr = contract ? dem.max_demand_kw / contract : 0;
+      if (done.length) {
+        setKpi("k-peak", [num(dem.max_demand_kw), "kW"], contract ? `契約 ${num(contract, 0)} kW　${num(pr * 100)}%` : "未設定契約容量（無法比較）", pr >= 1 ? "bad" : pr >= 0.9 ? "warn" : null);
+        Charts.setBar($("#peak-bar"), pr, pr >= 1 ? "bad" : pr >= 0.9 ? "warn" : "blue");
+      }
       $("#incomplete").textContent = `不完整區間 ${dem.incomplete_blocks} / 96（不納入最高需量）`;
-      barChart($("#demand-chart"), dem.blocks.map((b, i) => ({
-        label: String(Math.floor(i / 4)).padStart(2, "0") + ":" + String((i % 4) * 15).padStart(2, "0"),
-        value: b.demand_kw, muted: !b.complete, tick: i % 8 === 0,
-        title: `${b.start.slice(11, 16)}  ${fmt(b.demand_kw)} kW` + (b.complete ? "" : "（資料不完整）"),
-      })), { unit: "kW" });
-      barChart($("#daily-chart"), hist.map((d, i) => ({
-        label: d.date.slice(5), value: d.kwh, muted: d.coverage < 1, tick: i % Math.ceil(hist.length / 8) === 0,
-        title: `${d.date}  ${fmt(d.kwh)} kWh  覆蓋率 ${pct(d.coverage)}`,
-      })), { unit: "kWh" });
+      state.dem = dem;
+      $("#demand-sub").textContent = dem.date;
+      drawDemand();
+
+      // daily chart + table
+      Charts.bar($("#daily-chart"), {
+        unit: "kWh", bars: hist.map((d, i) => ({
+          label: d.date.slice(5), value: d.kwh, muted: d.coverage < 1, tick: i % Math.ceil(hist.length / 8) === 0,
+          tip: [d.date, `${num(d.kwh)} kWh`, `覆蓋率 ${pct(d.coverage)}` + (d.coverage < 1 ? "（資料不完整）" : "")],
+        })),
+      });
       const body = clear($("#daily-body"));
       for (const d of [...hist].reverse()) body.append(el("tr", {}, el("td", {}, d.date), el("td", {}, fmt(d.kwh)), el("td", {}, pct(d.coverage))));
-    } catch (e) { if (gen === state.gen) $("#err").textContent = e.message; }
+
+      // dependent panels
+      const [b, c] = await Promise.all([bill, carbon]);
+      if (gen !== state.gen) return;
+      const alerts = [];
+      if (m.is_demo) alerts.push({ tone: "warn", title: "模擬資料", text: "此電表為模擬（示範）資料，數字不代表真實用電。" });
+      if (contract && dem.max_demand_kw > contract) alerts.push({ tone: "bad", title: "需量超過經常契約容量", text: `今日最高需量 ${num(dem.max_demand_kw)} kW，高於經常契約 ${num(contract, 0)} kW（實際超約依各時段契約計算）。` });
+      else if (contract && pr >= 0.9) alerts.push({ tone: "warn", title: "需量接近契約容量", text: `今日最高需量為契約的 ${num(pr * 100)}%。` });
+      const missed = dem.blocks.slice(0, taipeiBlockIndex()).filter((x) => !x.complete).length;   // future blocks are not "missing"
+      if (missed > 0) alerts.push({ tone: "warn", title: "今日資料不完整", text: `截至目前有 ${missed} 個 15 分鐘區間缺資料，未納入最高需量。` });
+      if (b.ok) {
+        const bv = b.value;
+        setKpi("k-bill", [num(bv.total, 0), "元"], `${bv.month}　覆蓋率 ${pct(bv.coverage)}（本月累計，尚未結算）`, bv.over_contract.amount > 0 ? "warn" : null);
+        if (bv.pf_adjustment.available && bv.pf_adjustment.average_pf !== null) {
+          const pfv = bv.pf_adjustment.average_pf;
+          setKpi("k-pf", num(pfv, 2), `調整 ${bv.pf_adjustment.points}%（金額 ${num(bv.pf_adjustment.amount, 0)} 元）`, pfv < 0.8 ? "bad" : pfv < 0.9 ? "warn" : "ok");
+          if (pfv < 0.9) alerts.push({ tone: "warn", title: "功率因數偏低", text: `本月平均功率因數 ${num(pfv, 2)}，低於 0.90 將產生電費加成。` });
+        } else setKpi("k-pf", null, "無 kVARh 資料");
+        if (bv.over_contract.amount > 0) alerts.push({ tone: "bad", title: "本月有超約附加費", text: `超約附加費 ${num(bv.over_contract.amount, 0)} 元（${bv.over_contract.items.length} 個時段項目）。` });
+        if (bv.coverage < 0.95) alerts.push({ tone: "warn", title: "本月資料覆蓋率偏低", text: `覆蓋率 ${pct(bv.coverage)}，缺資料時段未估算，電費可能偏低。` });
+        for (const w of bv.warnings) if (!/覆蓋率/.test(w)) alerts.push({ tone: "warn", title: "電費警告", text: w });
+      } else {
+        setKpi("k-bill", null, "無法試算：" + b.error.message);
+        setKpi("k-pf", null, "無資料");
+      }
+      renderTou(b);
+      if (c.ok) {
+        const cv = c.value;
+        setKpi("k-carbon", [num(cv.scope2_tco2e, 3), "tCO2e"], `${cv.year} 年　${num(cv.kwh, 0)} kWh　${cv.factor_kg_per_kwh} kg/kWh` + (cv.provisional ? "　暫用係數" : ""));
+        if (cv.provisional) alerts.push({ tone: "warn", title: "碳排係數為暫用值", text: "尚未公告該年度係數，結果僅供參考。" });
+      } else setKpi("k-carbon", null, "無法計算：" + c.error.message);
+      alertsList(alerts);
+
+      // this-site meter breakdown (today)
+      await sitesDone;
+      if (gen !== state.gen) return;
+      const sum = await settle(api(`/sites/${encodeURIComponent(m.site_id)}/summary?date=${today}`));
+      if (gen !== state.gen) return;
+      if (sum.ok) {
+        const real = sum.value.meters.filter((x) => !x.is_demo && x.kwh > 0), sim = sum.value.meters.filter((x) => x.is_demo && x.kwh > 0);
+        $("#meters-sub").textContent = sum.value.max_simultaneous_demand_kw > 0 ? `同時最高需量 ${num(sum.value.max_simultaneous_demand_kw)} kW` : "";
+        renderGroups($("#meters-bars"), real, sim, "今日尚無電表用電資料");
+      } else Charts.empty($("#meters-bars"), "無法取得：" + sum.error.message);
+    } catch (e) { if (gen === state.gen) { $("#err").textContent = e.message; alertsList([{ tone: "bad", title: "資料載入失敗", text: e.message }]); } }
   }
-  for (const b of days.querySelectorAll("button")) {
-    b.addEventListener("click", () => { state.range = Number(b.dataset.days); refresh(); });
+
+  for (const b of $("#days").querySelectorAll("button")) {
+    b.addEventListener("click", () => {
+      state.range = Number(b.dataset.days);
+      for (const o of $("#days").querySelectorAll("button")) o.setAttribute("aria-pressed", String(o === b));
+      refresh();
+    });
   }
-  $("#forecast").textContent = "預測：未啟用";
+  for (const b of $("#res").querySelectorAll("button")) {
+    b.addEventListener("click", () => {
+      state.res = Number(b.dataset.res);
+      for (const o of $("#res").querySelectorAll("button")) o.setAttribute("aria-pressed", String(o === b));
+      drawDemand();
+    });
+  }
   try { await fillMeterPicker(siteSel, meterSel, refresh); } catch (e) { $("#err").textContent = e.message; }
 }
 
 async function billPage() {
   if (!requireLogin()) return;
+  showWho();
   const siteSel = $("#site"), meterSel = $("#meter");
   const now = taipeiToday();
   $("#month").value = now.slice(0, 7);
   $("#year").value = now.slice(0, 4);
   let gen = 0;
   async function run() {
-    // One generation per run(): both panels render only if this is still the latest selection.
+    // One generation per run(): all panels render only if this is still the latest selection.
     const mine = ++gen;
     const m = selectedMeter(meterSel);
-    clear($("#bill")); clear($("#carbon")); $("#err").textContent = "";
+    clear($("#bill")); clear($("#carbon")); clear($("#bill-kpis")); $("#err").textContent = "";
     if (!m) return;
     const month = $("#month").value, year = $("#year").value;
     const current = () => mine === gen;
+    const slotB = el("div", { class: "kpis-slot" }), slotC = el("div", { class: "kpis-slot" });
+    $("#bill-kpis").append(slotB, slotC);
     const bill = (async () => {
       try {
         const b = await api(`/meters/${m.id}/bill?month=${encodeURIComponent(month)}`);
-        if (current()) renderBill(b, m);
-      } catch (e) { if (current()) $("#bill").append(el("p", { class: "err" }, "電費：" + e.message)); }
+        if (current()) renderBill(b, m, slotB);
+      } catch (e) { if (current()) $("#bill").append(el("section", { class: "card" }, el("p", { class: "err" }, "電費：" + e.message))); }
     })();
     const carbon = (async () => {
       try {
         const c = await api(`/meters/${m.id}/scope2?year=${encodeURIComponent(year)}`);
-        if (current()) renderCarbon(c);
-      } catch (e) { if (current()) $("#carbon").append(el("p", { class: "err" }, "碳排：" + e.message)); }
+        if (current()) await renderCarbon(c, m, slotC, current);
+      } catch (e) { if (current()) $("#carbon").append(el("section", { class: "card" }, el("p", { class: "err" }, "碳排：" + e.message))); }
     })();
     await Promise.all([bill, carbon]);
   }
@@ -237,36 +417,105 @@ async function billPage() {
   try { await fillMeterPicker(siteSel, meterSel, run); } catch (e) { $("#err").textContent = e.message; }
 }
 
-const PERIOD = { peak: "尖峰", semi_peak: "半尖峰", sat_semi_peak: "週六半尖峰", off_peak: "離峰" };
-function renderBill(b, meter) {
+function card(title, body, sub) {
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, title), sub ? el("span", { class: "sub" }, sub) : null), body);
+}
+
+function renderBill(b, meter, kpiSlot) {
   const t = clear($("#bill"));
-  t.append(el("h2", {}, `電費試算 ${b.month}`, meter.is_demo ? el("span", { class: "badge" }, "模擬資料") : null));
-  t.append(el("p", { class: "muted" }, `電價版本：${b.tariff_versions.join("、")}　${b.voltage === "high" ? "高壓" : "特高壓"}／${b.scheme === "two_stage" ? "二段式" : "三段式"}　資料覆蓋率 ${pct(b.coverage)}`));
+  const coefNote = b.coefficient.defaulted ? "（預設 1.0，待確認）" : "";
+  if (kpiSlot) kpiSlot.append(
+    kpiCard("本月電費合計（含 5% 營業稅）", fmt(b.total, 0), "元", `${b.month}　覆蓋率 ${pct(b.coverage)}`),
+    kpiCard("基本電費", fmt(b.basic_charge, 0), "元", "未乘行業別係數"),
+    kpiCard("流動電費", fmt(b.energy_charge, 0), "元", `${fmt(b.total_kwh, 0)} kWh`),
+    kpiCard("功率因數", b.pf_adjustment.available ? fmt(b.pf_adjustment.average_pf, 2) : null, "", b.pf_adjustment.available ? `調整 ${b.pf_adjustment.points}%（${fmt(b.pf_adjustment.amount, 0)} 元）` : "無 kVARh 資料"),
+    kpiCard("超約附加費", fmt(b.over_contract.amount, 0), "元", b.over_contract.items.length ? `${b.over_contract.items.length} 個項目` : "無超約", b.over_contract.amount > 0 ? "bad" : "ok"),
+  );
+
+  // --- composition + period charts ---
+  const compBox = el("div", { class: "chart-box" }), kwhBox = el("div", { class: "chart-box" }), demBox = el("div", { class: "chart-box" });
+  const grid = el("div", { class: "grid-3" },
+    card("電費組成", compBox, b.coefficient.value !== 1 ? "未乘行業別係數" : ""),
+    card("各時段用電量占比", kwhBox, "kWh"),
+    card("各時段最高需量 vs 契約", demBox, "kW"));
+  t.append(grid);
+  const comp = [
+    { label: "基本電費", value: b.basic_charge, color: "#38bdf8" },
+    { label: "流動電費", value: b.energy_charge, color: "#22d3ee" },
+    { label: "超約附加費", value: b.over_contract.amount, color: "#f87171" },
+    { label: "功率因數加成", value: Math.max(b.pf_adjustment.amount, 0), color: "#fbbf24" },
+  ].filter((x) => x.value > 0);
+  Charts.donut(compBox, { slices: comp, formatValue: (v) => fmt(v, 0) + " 元", centerTop: fmt(b.total, 0), centerBottom: "元（含稅）" });
+  Charts.donut(kwhBox, {
+    slices: Object.keys(PERIOD).filter((p) => b.kwh_by_period[p] > 0).map((p) => ({ label: PERIOD[p], value: b.kwh_by_period[p], color: PERIOD_COLOR[p] })),
+    formatValue: (v) => fmt(v, 0) + " kWh", centerTop: fmt(b.total_kwh, 0), centerBottom: "kWh",
+  });
+  const dem = Object.keys(PERIOD).filter((p) => b.max_demand_kw_by_period[p] > 0).map((p) => {
+    const cap = Number(meter[CONTRACT_KEY[p]]) || 0, v = b.max_demand_kw_by_period[p], r = cap > 0 ? v / cap : 0;
+    return { label: PERIOD[p], valueText: `${fmt(v)} kW` + (cap > 0 ? ` / ${fmt(cap, 0)}（${fmt(r * 100)}%）` : "（未設契約）"),
+      ratio: cap > 0 ? r : 0, tone: r > 1 ? "red" : r >= 0.9 ? "amber" : "blue" };
+  });
+  Charts.hbars(demBox, dem, "本月尚無需量資料");
+
+  // --- detailed table ---
   const rows = [
     ["基本電費", b.basic_charge], ["流動電費", b.energy_charge],
-    ["行業別調整係數" + (b.coefficient.defaulted ? "（預設 1.0，待確認）" : ""), b.coefficient.value, true],
+    ["行業別調整係數" + coefNote, b.coefficient.value, true],
     ["功率因數調整" + (b.pf_adjustment.available ? `（${b.pf_adjustment.points}%）` : "（無資料）"), b.pf_adjustment.amount],
     ["超約附加費", b.over_contract.amount],
   ];
   const tbl = el("table", {}, el("tbody", {}, rows.map(([k, v, raw]) => el("tr", {}, el("td", {}, k), el("td", {}, raw ? String(v) : fmt(v, 2))))));
   tbl.append(el("tfoot", {}, el("tr", {}, el("th", {}, "合計（新台幣，含 5% 營業稅）"), el("th", {}, fmt(b.total, 2)))));
-  t.append(tbl);
-  const per = el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "時段"), el("th", {}, "度數 kWh"), el("th", {}, "最高需量 kW"))),
+  const per = el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "時段"), el("th", {}, "度數 kWh"), el("th", {}, "占比"), el("th", {}, "最高需量 kW"))),
     el("tbody", {}, Object.keys(PERIOD).filter((p) => b.kwh_by_period[p] || b.max_demand_kw_by_period[p]).map((p) =>
-      el("tr", {}, el("td", {}, PERIOD[p]), el("td", {}, fmt(b.kwh_by_period[p])), el("td", {}, fmt(b.max_demand_kw_by_period[p]))))));
-  t.append(el("h2", {}, "各時段"), per);
+      el("tr", {}, el("td", {}, PERIOD[p]), el("td", {}, fmt(b.kwh_by_period[p])),
+        el("td", {}, b.total_kwh > 0 ? pct(b.kwh_by_period[p] / b.total_kwh) : "—"), el("td", {}, fmt(b.max_demand_kw_by_period[p]))))));
+  const meta = el("p", { class: "muted" }, `電價版本：${b.tariff_versions.join("、")}　${b.voltage === "high" ? "高壓" : "特高壓"}／${b.scheme === "two_stage" ? "二段式" : "三段式"}　資料覆蓋率 ${pct(b.coverage)}`);
+  const detail = el("div", { class: "table-wrap" }, tbl);
+  t.append(el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, `電費試算 ${b.month}`, demoBadge(meter.is_demo))), meta, detail));
+  t.append(el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "各時段")), el("div", { class: "table-wrap" }, per)));
+
+  if (b.over_contract.items.length) {
+    const ov = el("table", {}, el("thead", {}, el("tr", {}, ["時段", "最高需量 kW", "累計契約 kW", "超約 kW", "金額"].map((x) => el("th", {}, x)))),
+      el("tbody", {}, b.over_contract.items.map((i) => el("tr", {}, el("td", {}, PERIOD[i.period] || i.period), el("td", {}, fmt(i.max_demand_kw)),
+        el("td", {}, fmt(i.cumulative_contract_kw)), el("td", {}, fmt(i.excess_kw)), el("td", {}, fmt(i.amount, 2))))));
+    t.append(card("超約明細", el("div", { class: "table-wrap" }, ov)));
+  }
   const bw = notes(b.warnings, "warn"), ba = notes(b.assumptions);
-  if (bw) t.append(el("h2", {}, "警告 / TODO"), bw);
-  if (ba) t.append(el("h2", {}, "假設與待核實"), ba);
+  if (bw) t.append(card("警告 / TODO", bw));
+  if (ba) t.append(card("假設與待核實", ba));
 }
 
-function renderCarbon(c) {
+async function renderCarbon(c, meter, kpiSlot, current = () => true) {
   const t = clear($("#carbon"));
-  t.append(el("h2", {}, `範疇二排碳 ${c.year}`, c.is_demo ? el("span", { class: "badge" }, "模擬資料") : null));
-  t.append(el("div", { class: "big" }, fmt(c.scope2_tco2e, 3) + " tCO2e"));
-  t.append(el("p", { class: "muted" }, `用電 ${fmt(c.kwh)} kWh　資料覆蓋率 ${pct(c.coverage)}　係數 ${c.factor_kg_per_kwh} kgCO2e/kWh（${c.factor_year} 年度，${c.customer_category === "industrial" ? "產業" : "民生"}）` + (c.provisional ? "　⚠ 暫用係數（provisional）" : "")));
+  if (kpiSlot) kpiSlot.append(kpiCard(`${c.year} 年範疇二排碳`, fmt(c.scope2_tco2e, 3), "tCO2e", `用電 ${fmt(c.kwh, 0)} kWh　覆蓋率 ${pct(c.coverage)}`));
+  const cat = c.customer_category === "industrial" ? "產業" : "民生";
+  const head = el("div", {},
+    el("div", { class: "kpi" }, el("div", { class: "k-label" }, `範疇二排碳 ${c.year}`, demoBadge(c.is_demo)), el("div", { class: "k-value" }, fmt(c.scope2_tco2e, 3), el("small", {}, "tCO2e"))),
+    el("p", { class: "muted" }, `用電 ${fmt(c.kwh)} kWh　資料覆蓋率 ${pct(c.coverage)}　係數 ${c.factor_kg_per_kwh} kgCO2e/kWh（${c.factor_year} 年度，${cat}）` + (c.provisional ? "　⚠ 暫用係數（provisional）" : "")));
+  const chartBox = el("div", { class: "chart-box" });
   const w = notes(c.warnings, "warn");
-  if (w) t.append(w);
+  t.append(el("div", { class: "grid-main" },
+    card("範疇二排碳", head),
+    card(`${c.year} 年逐月排碳趨勢`, chartBox, "tCO2e（依年度係數換算）")));
+  if (w) t.append(card("碳排警告", w));
+  if (!meter) return;   // summary only (no meter context => no monthly trend)
+  // Monthly trend = monthly kWh from the daily endpoint x the factor the API returned for this year.
+  Charts.empty(chartBox, "載入中…");
+  try {
+    const daily = await api(`/meters/${meter.id}/daily?start=${c.year}-01-01&end=${c.year}-12-31`);
+    if (!current()) return;
+    const months = Array.from({ length: 12 }, () => ({ kwh: 0, cov: 0, n: 0 }));
+    for (const d of daily) { const mm = months[Number(d.date.slice(5, 7)) - 1]; mm.kwh += d.kwh; mm.cov += d.coverage; mm.n += 1; }
+    Charts.bar(chartBox, {
+      unit: "tCO2e", color: "#34d399",
+      bars: months.map((mm, i) => {
+        const cov = mm.n ? mm.cov / mm.n : 0, tco2e = (mm.kwh * c.factor_kg_per_kwh) / 1000;
+        return { label: `${i + 1}月`, value: tco2e, muted: cov < 1, tick: true,
+          tip: [`${c.year}-${String(i + 1).padStart(2, "0")}`, `${fmt(tco2e, 3)} tCO2e`, `${fmt(mm.kwh, 0)} kWh`, `覆蓋率 ${pct(cov)}` + (cov < 1 ? "（資料不完整，灰色）" : "")] };
+      }),
+    });
+  } catch (e) { if (current()) Charts.empty(chartBox, "無法取得逐月資料：" + e.message); }
 }
 
 document.addEventListener("DOMContentLoaded", () => {

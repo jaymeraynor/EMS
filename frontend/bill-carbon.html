@@ -5,16 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EMS — 電費與碳排</title>
   <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/charts.js" defer></script>
   <script src="assets/app.js" defer></script>
 </head>
 <body data-page="bill">
   <header class="top">
-    <h1>電費試算與範疇二碳排</h1>
-    <a href="dashboard.html">儀表板</a>
+    <div class="brand"><span class="mark">EG</span><span>EliteGets<small>EMS 能源管理</small></span></div>
+    <nav>
+      <a href="dashboard.html">儀表板</a>
+      <a href="bill-carbon.html" class="active" aria-current="page">電費與碳排</a>
+    </nav>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
     <button id="logout" type="button">登出</button>
   </header>
   <main>
-    <section class="card row">
+    <section class="card toolbar">
       <label>案場 <select id="site"></select></label>
       <label>電表 <select id="meter"></select></label>
       <label>電費月份 <input id="month" type="month" required></label>
@@ -22,8 +28,9 @@
       <button id="run" class="primary" type="button">計算</button>
       <p id="err" class="err" role="alert"></p>
     </section>
-    <section class="card" id="bill"></section>
-    <section class="card" id="carbon"></section>
+    <section class="kpis" id="bill-kpis" aria-label="摘要"></section>
+    <div id="bill"></div>
+    <div id="carbon"></div>
   </main>
 </body>
 </html>
