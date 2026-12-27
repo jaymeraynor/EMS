@@ -11,7 +11,7 @@ from app.services import tou
 from app.services.energy import (
     TAIPEI, blocks_between, day_window, daily_kwh, demand_blocks,
 )
-from app.services.readings import load_samples
+from app.services.readings import iter_samples, load_samples
 
 router = APIRouter(tags=["energy"])
 MAX_DAILY_RANGE_DAYS = 400
@@ -37,7 +37,7 @@ def daily(meter: MeterOfUser, db: DB, start: date, end: date):
     if (end - start).days + 1 > MAX_DAILY_RANGE_DAYS:
         raise HTTPException(422, f"範圍最多 {MAX_DAILY_RANGE_DAYS} 天")
     lo, hi = _window(start)[0], _window(end)[1]
-    samples = load_samples(db, meter.id, lo, hi)
+    samples = iter_samples(db, meter.id, lo, hi)
     days = daily_kwh(samples, start, end, get_settings().max_gap_minutes)
     return [{"date": d.date.isoformat(), "kwh": d.kwh, "coverage": d.coverage,
              "gap_seconds": d.gap_seconds} for d in days]

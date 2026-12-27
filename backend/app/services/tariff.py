@@ -63,6 +63,15 @@ class TariffVersion(_Strict):
     source_url: str
     verified_on: date
     includes_vat: bool
+
+    @field_validator("includes_vat")
+    @classmethod
+    def _vat_must_be_included(cls, v: bool) -> bool:
+        if v is not True:
+            raise ValueError(
+                "includes_vat: false 尚不支援：compute_bill 不會加營業稅，"
+                "卻會標示含稅；請改用含稅費率（includes_vat: true）")
+        return v
     tables: dict[str, VoltageRates] = Field(alias="rates")
 
     @field_validator("version")

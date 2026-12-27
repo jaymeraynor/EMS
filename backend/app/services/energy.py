@@ -15,7 +15,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -90,7 +90,7 @@ def year_window(year: int) -> tuple[datetime, datetime]:
 
 # --- core integration ---------------------------------------------------------
 
-def _accumulate(samples: Sequence[Sample], edges: Sequence[datetime], max_gap_minutes: float,
+def _accumulate(samples: Iterable[Sample], edges: Sequence[datetime], max_gap_minutes: float,
                 value: Callable[[Sample, Sample, float, float, float], Optional[float]]):
     """Sum ``value`` over segments clipped to each window defined by consecutive edges.
 
@@ -103,7 +103,10 @@ def _accumulate(samples: Sequence[Sample], edges: Sequence[datetime], max_gap_mi
     totals = [0.0] * n
     covered = [0.0] * n
     max_gap_s = max_gap_minutes * 60
-    for a, b in zip(samples, samples[1:]):
+    it = iter(samples)          # single pass: works for streams as well as lists
+    prev = next(it, None)
+    for cur in it:
+        a, b, prev = prev, cur, cur
         ta, tb = a.ts.timestamp(), b.ts.timestamp()
         dt = tb - ta
         if dt <= 0 or dt > max_gap_s + _EPS:

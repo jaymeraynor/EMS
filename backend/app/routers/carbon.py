@@ -8,7 +8,7 @@ from app.config import get_settings
 from app.deps import DB, CurrentUser, MeterOfUser, not_found
 from app.services.carbon import CarbonError, factor_for, scope2_tco2e, sum_scope2_tco2e
 from app.services.energy import integrate, year_window
-from app.services.readings import load_samples
+from app.services.readings import iter_samples
 
 router = APIRouter(tags=["carbon"])
 Year = Annotated[int, Query(ge=2000, le=2100)]
@@ -20,7 +20,7 @@ def _meter_scope2(db, meter: models.Meter, year: int) -> dict:
     except CarbonError as exc:
         raise HTTPException(422, str(exc)) from None
     start, end = year_window(year)
-    res = integrate(load_samples(db, meter.id, start, end), start, end, get_settings().max_gap_minutes)
+    res = integrate(iter_samples(db, meter.id, start, end), start, end, get_settings().max_gap_minutes)
     return {
         "meter_id": meter.id, "name": meter.name, "is_demo": meter.is_demo, "year": year,
         "customer_category": meter.customer_category,

@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
-from pydantic import AwareDatetime
+from pydantic import AfterValidator, AwareDatetime
 from sqlalchemy import func, select
 
 from app import models, schemas
@@ -13,6 +13,18 @@ from app.services.ingest import IngestRejected, store_readings
 
 router = APIRouter(tags=["ingest"])
 MAX_PAGE = 10000
+
+
+def _to_utc(v: datetime) -> datetime:
+    """Normalise to UTC up front; e.g. 0001-01-01T00:00:00+08:00 overflows -> 422 (not 500).
+    Future instants are fine for a query bound."""
+    try:
+        return v.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        raise ValueError("時間超出支援範圍，無法轉為 UTC") from None
+
+
+QueryTime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
 
 
 @router.post("/ingest", response_model=schemas.IngestResult)
@@ -48,7 +60,7 @@ def import_csv(meter: WritableMeter, user: WriterUser, db: DB, file: Annotated[U
 
 @router.get("/meters/{meter_id}/readings", response_model=schemas.ReadingPage)
 def list_readings(meter: MeterOfUser, db: DB,
-                  start: Optional[AwareDatetime] = None, end: Optional[AwareDatetime] = None,
+                  start: Optional[QueryTime] = None, end: Optional[QueryTime] = None,
                   limit: int = Query(default=1000, ge=1, le=MAX_PAGE), offset: int = Query(default=0, ge=0)):
     """Readings in [start, end), oldest first."""
     R = models.Reading
